@@ -74,7 +74,6 @@
 #   - Avoid extracting unwanted files from package using a pkg.conf
 #     in BSDRP/Files/usr/local/etc/pkg.conf
 #   - And a post customization script in post-script.sh that:
-#     - Replace PRTR_VERSION in boot menu
 #     - Create some symlinks
 #     - Customize fstab
 #     - Generate mtree
@@ -158,6 +157,26 @@ src_ports_dir := ${OBJ_DIR}/ports
 # The :S modifier does string substitution: :S/pattern/replacement/
 src_arch = ${MACHINE_ARCH:S/aarch64/arm64/}
 kernel = ${OBJ_DIR}/FreeBSD/sys/${src_arch}/conf/${src_arch}
+
+# Config files concatenated as "common + optional arch-specific" by the build
+# targets below. The arch-specific half is optional, so it is only added as a
+# dependency when it exists: otherwise make would refuse to build a missing
+# prerequisite on arches that don't have one.
+pkglist_src = ${SRC_DIR}/poudriere.etc/poudriere.d/PRTR-pkglist.common
+srcconf_src = ${SRC_DIR}/poudriere.etc/poudriere.d/PRTRj-src.conf.common
+# Optional kernel function order (see the makeoptions in BSDRP/kernels/amd64),
+# installed next to the kernel configuration file
+kernel_order_src = ${SRC_DIR}/BSDRP/kernels/${src_arch}.function-order
+kernel_src = ${SRC_DIR}/BSDRP/kernels/${src_arch}
+.if exists(${kernel_order_src})
+kernel_src += ${kernel_order_src}
+.endif
+.if exists(${SRC_DIR}/poudriere.etc/poudriere.d/PRTR-pkglist.${src_arch})
+pkglist_src += ${SRC_DIR}/poudriere.etc/poudriere.d/PRTR-pkglist.${src_arch}
+.endif
+.if exists(${SRC_DIR}/poudriere.etc/poudriere.d/PRTRj-src.conf.${src_arch})
+srcconf_src += ${SRC_DIR}/poudriere.etc/poudriere.d/PRTRj-src.conf.${src_arch}
+.endif
 
 # Read version from file using != operator
 VERSION != cat ${SRC_DIR}/BSDRP/Files/etc/version
@@ -261,7 +280,7 @@ ${src_ports_dir}:
 .for repo in FreeBSD ports
 ${OBJ_DIR}/cleanup-src-${repo}:
 	@echo "==> Cleaning ${repo} sources..."
-	@git -C ${src_${repo}_dir} checkout .
+	@git -C ${src_${repo}_dir} reset -q --hard
 	@git -C ${src_${repo}_dir} clean -fd
 	@rm -f ${OBJ_DIR}/patch-src-${repo}
 	@rm -f ${OBJ_DIR}/patch-sources
@@ -338,11 +357,14 @@ ${OBJ_DIR}/add-src-ports: ${OBJ_DIR}/update-src-ports ${ports_shar}
 .endif
 	@touch ${.TARGET}
 
-${kernel}: ${SRC_DIR}/BSDRP/kernels/${src_arch}
+${kernel}: ${kernel_src}
 	@echo "Install kernel for arch ${MACHINE_ARCH} (${src_arch})"
 	@cp ${SRC_DIR}/BSDRP/kernels/${src_arch} ${OBJ_DIR}/FreeBSD/sys/${src_arch}/conf/
+.if exists(${kernel_order_src})
+	@cp ${kernel_order_src} ${OBJ_DIR}/FreeBSD/sys/${src_arch}/conf/function-order.txt
+.endif
 
-${OBJ_DIR}/build-builder-jail: ${OBJ_DIR}/patch-sources ${SRC_DIR}/poudriere.etc/poudriere.d/PRTRj-src.conf.common
+${OBJ_DIR}/build-builder-jail: ${OBJ_DIR}/patch-sources ${srcconf_src}
 	@echo "Build the builder jail and kernel..."
 	# All jail-src.conf need to end by MODULES_OVERRIDE section because this is arch dependends
 	@cp ${SRC_DIR}/poudriere.etc/poudriere.d/PRTRj-src.conf.common ${SRC_DIR}/poudriere.etc/poudriere.d/PRTRj-src.conf
@@ -351,16 +373,37 @@ ${OBJ_DIR}/build-builder-jail: ${OBJ_DIR}/patch-sources ${SRC_DIR}/poudriere.etc
 	else \
 		echo "" >> ${SRC_DIR}/poudriere.etc/poudriere.d/PRTRj-src.conf; \
 	fi
+	# poudriere clones src with `cpdup -o`, which never deletes: files removed
+	# upstream linger in the jail and get compiled against current headers.
+	# Prune them before the clone, or a stale .c fails the build much later.
+	# Also drop the directories they leave empty: some Makefiles glob for
+	# subdirectories (e.g. share/man/man4/man4.*) and descend into them.
+	@jail_mnt=$$(${sudo} poudriere -e ${SRC_DIR}/poudriere.etc jail -i -j PRTRj 2>/dev/null \
+	    | awk '/^Jail mount:/ {print $$3}'); \
+	if [ -n "$${jail_mnt}" ] && [ -d "$${jail_mnt}/usr/src" ]; then \
+		(cd "$${jail_mnt}/usr/src" && find . -type f) | sort > ${OBJ_DIR}/.jail-src.list; \
+		(cd ${OBJ_DIR}/FreeBSD && find . -type f -not -path './.git/*') | sort > ${OBJ_DIR}/.new-src.list; \
+		comm -23 ${OBJ_DIR}/.jail-src.list ${OBJ_DIR}/.new-src.list > ${OBJ_DIR}/.stale-src.list; \
+		if [ -s ${OBJ_DIR}/.stale-src.list ]; then \
+			echo "Pruning $$(wc -l < ${OBJ_DIR}/.stale-src.list) files deleted upstream from the builder jail..."; \
+			(cd "$${jail_mnt}/usr/src" && ${sudo} xargs rm -f) < ${OBJ_DIR}/.stale-src.list; \
+		fi; \
+		${sudo} find "$${jail_mnt}/usr/src" -mindepth 1 -type d -empty -delete; \
+	fi
 	# Determine if jail exists: use update (u) if it exists, otherwise create (c)
 	# This allows the same target to handle both initial creation and updates
 	@JAIL_ACTION=$$(${sudo} poudriere -e ${SRC_DIR}/poudriere.etc jail -ln | grep -q PRTRj && echo "u" || echo "c"); \
 	echo "debug: $${JAIL_ACTION}"; \
-	${sudo} poudriere -e ${SRC_DIR}/poudriere.etc jail -$${JAIL_ACTION} -j PRTRj -b -m src=${OBJ_DIR}/FreeBSD -K ${src_arch} > ${OBJ_DIR}/build.jail.log; \
-	if [ $$? -ne 0 ]; then \
-		echo "ERROR: Jail build failed. Last 50 lines of log:"; \
+	set -o pipefail; \
+	${sudo} poudriere -e ${SRC_DIR}/poudriere.etc jail -$${JAIL_ACTION} -j PRTRj -b -m src=${OBJ_DIR}/FreeBSD -K ${src_arch} 2>&1 | tee ${OBJ_DIR}/build.jail.log || { \
+		echo "ERROR: builder jail build failed."; \
+		echo "ERROR: full log: ${OBJ_DIR}/build.jail.log"; \
+		echo "--- failing targets ---"; \
+		grep -n -E '^\*\*\* \[|^\*\*\* Error|error: |Error code|fatal error' ${OBJ_DIR}/build.jail.log | tail -n 20 || true; \
+		echo "--- last 50 lines ---"; \
 		tail -n 50 ${OBJ_DIR}/build.jail.log; \
 		exit 1; \
-	fi
+	}
 	@touch ${.TARGET}
 
 ${OBJ_DIR}/build-ports-tree: ${OBJ_DIR}/patch-sources
@@ -369,7 +412,7 @@ ${OBJ_DIR}/build-ports-tree: ${OBJ_DIR}/patch-sources
 	${sudo} poudriere -e ${SRC_DIR}/poudriere.etc ports -$${ports_action} -p PRTRp -m null -M ${OBJ_DIR}/ports
 	@touch ${.TARGET}
 
-${OBJ_DIR}/build-packages: ${OBJ_DIR}/build-builder-jail ${OBJ_DIR}/build-ports-tree ${SRC_DIR}/poudriere.etc/poudriere.d/PRTR-pkglist.common
+${OBJ_DIR}/build-packages: ${OBJ_DIR}/build-builder-jail ${OBJ_DIR}/build-ports-tree ${pkglist_src}
 	@echo "Build packages..."
 	@cp ${SRC_DIR}/poudriere.etc/poudriere.d/PRTR-pkglist.common ${OBJ_DIR}/pkglist || exit 1
 	@if [ -f ${SRC_DIR}/poudriere.etc/poudriere.d/PRTR-pkglist.${src_arch} ]; then \
@@ -391,8 +434,25 @@ ${PRTR_IMG_FULL} ${PRTR_IMG_UPGRADE} ${PRTR_IMG_MTREE} ${PRTR_IMG_DEBUG}: ${OBJ_
 	# the build is interrupted before the restore step).
 	@${sudo} rm -rf ${OBJ_DIR}/Files
 	@cp -R ${SRC_DIR}/BSDRP/Files ${OBJ_DIR}/Files
-	# Replace version in brand-prtr.lua (on the staged copy)
-	@sed -i '' -e s"/PRTR_VERSION/${VERSION}/" ${OBJ_DIR}/Files/boot/lua/brand-prtr.lua
+	# Replace version in brand-prtr.lua (on the staged copy). The placeholder
+	# is the last 13 columns of the longest ASCII-art row, which is padded to
+	# square the boot banner, so pad/truncate the version to the same width.
+	@banner_version=$$(printf '%-12.12s' '${VERSION}') && \
+	sed -i '' -e "s/PRTR_VERSION/$${banner_version}/" ${OBJ_DIR}/Files/boot/lua/brand-prtr.lua
+	# Record the upstream sources this image was built from. /etc/version holds
+	# either a release string (2.1) or a FreeBSD commit count (n312550)
+	# depending on release state, and a count orders builds without identifying
+	# them: it is not unique across branches or rebases. The hashes are.
+	@freebsd_count=$$(git -C ${src_FreeBSD_dir} rev-list --count HEAD 2>/dev/null || echo unknown); \
+	( \
+		echo "bsdrp_version=${VERSION}"; \
+		echo "freebsd_hash=${FreeBSD_hash}"; \
+		echo "freebsd_branch=${FreeBSD_branch}"; \
+		echo "freebsd_count=$${freebsd_count}"; \
+		echo "ports_hash=${ports_hash}"; \
+		echo "ports_branch=${ports_branch}"; \
+		echo "build_date=$$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	) > ${OBJ_DIR}/Files/etc/version.build
 	# poudriere-image copies the overlay preserving ownership; force root:wheel
 	# so the image root fs isn't owned by whoever ran make.
 	@${sudo} chown -R 0:0 ${OBJ_DIR}/Files

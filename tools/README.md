@@ -48,7 +48,10 @@ Wipes any prior lab state, launches the lab through `BSDRP-lab-bhyve.sh` with
 the VM count it derives from the lab name, waits `--boot-delay` seconds
 (default 60) for cloud-init/labconfig to finish, then drives each VM's serial
 console with `expect(1)` and matches command output against per-VM assertions.
-Each check is retried to absorb convergence delays.
+Each check is retried to absorb convergence delays. A final failover phase
+breaks things on purpose (CARP vhids forced to INIT, one end of a BFD-protected
+PPTP link silenced), checks the lab reacts, and restores each one, so the lab
+is left in its converged state.
 
 Exit codes: `0` all assertions passed, `1` at least one failed, `2`
 setup/usage error.
@@ -62,10 +65,24 @@ setup/usage error.
   `sudo` is optional.
 - **Prerequisite**: `expect` on the host (`pkg install expect`). Raw
   redirection to `/dev/nmdm*` does not drive the guest's `login(1)` reliably.
-- **Scope**: assertions exist only for the `full` lab, derived from the
+- **Scope**: assertions exist for the `full` lab, derived from the
   [maximum features lab](https://bsdrp.net/documentation/examples/maximum_bsdrp_features_lab)
-  wiki page. Any other lab exits with `lab '<name>' has no assertions
-  implemented yet`.
+  wiki page, the `anycast` lab (anycast DNS failover with ExaBGP), the
+  `branch` lab (branch office ECMP over two WireGuard tunnels), the `ecmp`
+  lab (static multipath routes, launched with `-l 1`), the `ixp` lab
+  (redundant BIRD and FRR route servers, launched with `-l 1`) and the
+  `rtbh` lab (remotely triggered blackhole against a DDoS), the
+  `accounting` lab (per-customer traffic accounting with NetFlow and
+  pmacct), the `ipv6only` lab (IPv6-only access with NAT64, DNS64 and
+  464XLAT), the `bng` lab (PPPoE broadband gateway with DHCPv6 prefix
+  delegation, launched with `-l 1`), the `rpki` lab (RPKI route origin
+  validation on FRR and BIRD) and the `admin` lab (one VM: `config`,
+  `autosave`, `system reboot`, `upgrade` and `system rollback`, rebooting
+  the VM three times; the upgrade alone takes several minutes) and the
+  `vrrp` lab (VRRPv3 with carp, failover and preemption, launched with
+  `-l 2`) and the `pimssm` lab (PIM source-specific multicast with pimd).
+  Any other lab exits
+  with `lab '<name>' has no assertions implemented yet`.
 - `--no-launch` is the inner loop when writing assertions: launch the lab once
   by hand (see below), then re-run the driver as many times as needed.
 - Its `lab_vm_count()` table duplicates the per-lab VM counts of `labconfig` —

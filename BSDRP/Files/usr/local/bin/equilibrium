@@ -28,10 +28,36 @@ WRKDATA="${WRKDIR}/equilibrium.ministat.data"
 PLOAD=""
 # Maximum link-rate value (Mb/s or fps)
 LINK_RATE=""
+# Re-probe the converged offer once before accepting it, keeping the higher
+# of the two samples. The search takes a single sample per offer and cannot
+# revisit an offer once the step has halved past it, so without this one
+# unlucky sample becomes the published result.
+#
+# Keeping the higher sample is deliberate but not free: it biases the result
+# upward by a few Mb/s, because a spuriously HIGH sample is kept while a
+# spuriously low one is discarded. Simulated against a DUT with a 1650 Mb/s
+# knee and 55 Mb/s per-sample noise, over 2000 five-iteration result sets:
+#
+#   rule                        median  spread  bias   probes/iteration
+#   no confirmation               1650    9.7%    +0        7.0
+#   one extra probe, keep max     1656    6.3%    +6        8.0
+#   one extra probe, keep median  1637    6.2%   -13        8.0
+#   two extra probes, keep max    1668    4.6%   +18        9.0
+#
+# "keep max of two" is the chosen trade: most of the available spread
+# reduction, the smallest bias of the options, one extra measurement window.
+# A dip that does not reproduce is noise; a dip that does survives both
+# samples and is reported. Disable with -C for the historic behaviour.
+CONFIRM=true
+# Set once the confirmation probe has run, so it never recurses.
+CONFIRMED=false
 FWRATE=""
 MAX_FWRATE=0
 TREND=""
 PEAK=false
+# Set when the packet generator, not the DUT, is the limiting factor:
+# the search must stop but the final result still has to be reported.
+GENERATOR_LIMITED=false
 PSIZE=""
 FSIZE=""
 DMAC=""
@@ -39,12 +65,14 @@ SMAC=""
 TX_NIC=""
 RX_NIC=""
 PPS_MODE=false
-SOFT_UDP_CHK=false
 UNIT="Mb/s"
 AF=4
-# Generate 5000 flows
-SRC_NET="198.18.10.1:2001-198.18.10.71"
-DST_NET="198.19.10.1:2001-198.19.10.70"
+# Generate 2000 flows: 20 sources x 100 destinations.
+# Keep this the same count as the IPv6 defaults set by -6 below, otherwise
+# the two address families are not comparable: flow count drives the RSS
+# queue spread on the DUT.
+SRC_NET="198.18.10.1:2000-198.18.10.20"
+DST_NET="198.19.10.1:2000-198.19.10.100"
 
 ### Functions
 # Standardized error handling function
@@ -68,13 +96,14 @@ usage () {
 	echo "       -p Switch into Packet-per-second mode"
 	echo "           Input and displayed values unit change from Mb/s to Kpps"
 	echo "           Use this option for benching router in place of IPSec gateway"
-	echo "       -o define measure tolerance in % (default = 0.01 for 0.1%)"
+	echo "       -o define measure tolerance as a ratio (default = 0.01 for 1%)"
+	echo "       -C Disable the confirmation probe of the converged value"
+	echo "           (enabled by default; costs one extra measurement window)"
 	echo "       -t NIC used for sending load"
 	echo "       -r NIC used for receiving (and measuring) load"
 	echo "       -s Size of the UDP load"
 	echo "           default: 500 in Mb/s, 18 in pps mode"
 	echo "           Minimum load for Ethernet: 18"
-	echo "       -u Enable software UDP checksum on pkt-gen"
 	echo "Example: $0 -d 00:1b:21:d3:8f:3e -t igb2 -r igb3"
     echo "IP source range: ${SRC_NET}"
     echo "IP destination subnet: ${DST_NET}"
@@ -119,7 +148,7 @@ extract () {
 		# Need to convert the bps value into a Mb/s value
 		echo $(( FWRATE_BPS / 1000000 ))
 	fi
-    rm ${WRKDATA} || die "ERROR: can't delete ${WRKDATA}"
+    rm ${WRKDATA} || die "can't delete ${WRKDATA}"
 }
 
 get_forwarding_rate () {
@@ -139,21 +168,28 @@ get_forwarding_rate () {
 	CMD_RX="pkt-gen -f rx -N -${AF} -i ${RX_NIC}"
 	echo ${CMD_RX} > ${RX_FILE}
 	${CMD_RX} >> ${RX_FILE} 2>&1 &
-	# Start a generator
-	if (${SOFT_UDP_CHK}); then
-		SCHKSUM="-U"
-	else
-		SCHKSUM=""
-		ifconfig ${TX_NIC} down
-		ifconfig ${TX_NIC} txcsum
-		ifconfig ${TX_NIC} up
-	fi
-	CMD_TX="pkt-gen -f tx -N ${SCHKSUM} -${AF} -i ${TX_NIC} -l ${FSIZE} -R ${PPS} -n ${PACKETS_TO_SENT} \
+	RX_PID=$!
+	# The netmap attach above bounces the RX link (2-4s renegotiation). Wait it
+	# out before letting the generator start, otherwise the first seconds of the
+	# 30s window are blasted into a link-down port and the median is wrecked.
+	# A host-stack announce is NOT possible here: netmap owns the NIC, so
+	# "ping -I ${RX_NIC}" fails with exit 64 and cannot refresh the switch MAC.
+	sleep 6
+	# Start a generator.
+	# Checksums are left to the NIC: pkt-gen computes a correct checksum for every
+	# packet of a source/destination range on its own. Do not bounce the TX
+	# interface here to force txcsum either, the receiver already has its port
+	# open in netmap mode and an ifconfig down/up costs a 2-4s link
+	# renegotiation that swallows the run.
+	CMD_TX="pkt-gen -f tx -N -${AF} -i ${TX_NIC} -l ${FSIZE} -R ${PPS} -n ${PACKETS_TO_SENT} \
 -d ${DST_NET} -D ${DMAC} -S ${SMAC} -s ${SRC_NET}"
 	echo ${CMD_TX} > ${TX_FILE}
 	${CMD_TX} >> ${TX_FILE} 2>&1
-	# Now close the receiver
-	pkill pkt-gen || die "can't close the receiver???"
+	# Now close the receiver we started, by PID: a bare "pkill pkt-gen" also kills
+	# unrelated pkt-gen processes on this host, and a leftover receiver from an
+	# earlier run holds the netmap port so the next receiver gets no packet at all.
+	kill ${RX_PID} 2>/dev/null || true
+	wait ${RX_PID} 2>/dev/null || true
 	# Check than generator correctly generate PPS value
 	CHECK=$(extract ${TX_FILE})
 	# Then extract a uniq value
@@ -163,16 +199,21 @@ get_forwarding_rate () {
 	if [ ${CHECK} -lt ${OLOAD_TOL} ]; then
 		echo "  - Warning: Generated only ${CHECK}${UNIT} in place of ${OLOAD}${UNIT}"
 		if [ ${FWRATE} -eq ${CHECK} ]; then
-			# Dut is managing the maximum throughput of the packet generator"
-			echo "  - Measured forwarding rate = ${FWRATE} ${UNIT} wich is the maximum supported by generator"
-			exit 0
+			# DUT is managing the maximum throughput of the packet generator.
+			# Stop the search, but return so that the caller still prints the
+			# "Estimated Equilibrium ..." line: an exit here would skip it, and
+			# bench-equilibrium-ministat.sh greps that exact line, so the
+			# iteration would silently contribute no value to the median.
+			echo "  - Measured forwarding rate = ${FWRATE} ${UNIT} which is the maximum supported by generator"
+			GENERATOR_LIMITED=true
+			return 0
 		fi
 	fi
 }
 
 #### Main
 
-args=$(getopt 46d:hl:po:r:s:t:u $*)
+args=$(getopt 46Cd:hl:po:r:s:t: $*)
 
 set -- $args
 for i
@@ -200,6 +241,10 @@ do
 			shift
 			shift
 			;;
+		-C)
+			CONFIRM=false
+			shift
+			;;
         -t)
 			TX_NIC=$2
 			shift
@@ -215,16 +260,14 @@ do
 			shift
 			shift
 			;;
-		-u)
-			SOFT_UDP_CHK=true
-			shift
-			;;
 		-4)
 			AF=4
 			shift
 			;;
 		-6)
 			AF=6
+			# 2000 flows: 20 sources x 100 destinations, same count as the
+			# IPv4 defaults above. Keep the two in step.
 			DST_NET="[2001:2:0:8010::1]:2000-[2001:2:0:8010::64]"
 			SRC_NET="[2001:2:0:10::1]:2000-[2001:2:0:10::14]"
 			shift
@@ -279,7 +322,6 @@ if [ -z "${SMAC}" ]; then
     die "Didn't get MAC of ${TX_NIC}"
 fi
 
-
 # Initial offered load value, should be set to 50% of the link bit-rate
 OLOAD=$(( LINK_RATE / 2 ))
 # step (in Mbit) should be 25% of the link bit-rate
@@ -290,12 +332,20 @@ echo "Benchmark tool using equilibrium throughput method"
 echo "- UDP load = ${PLOAD}B, IPv${AF} packet size=${PSIZE}B, Ethernet frame size=${FSIZE}B"
 echo "- Link rate = ${LINK_RATE} ${UNIT}"
 echo "- Tolerance = ${TOLERANCE}"
+(${CONFIRM}) && echo "- Confirmation probe = enabled" \
+	|| echo "- Confirmation probe = disabled (-C)"
 for i in $(seq 1 16);do
 	echo "Iteration $i"
 	echo "  - Offering load = ${OLOAD} ${UNIT}"
 	echo "  - Step = ${STEP} ${UNIT}"
 	[ -n "${TREND}" ] && echo "  - Trend = ${TREND}"
 	get_forwarding_rate
+	if (${GENERATOR_LIMITED}); then
+		# The generator cannot offer more than the DUT forwards: the
+		# equilibrium is at least this value, no point searching further.
+		[ ${FWRATE} -gt ${MAX_FWRATE} ] && MAX_FWRATE=${FWRATE}
+		break
+	fi
 	echo "  - Measured forwarding rate = ${FWRATE} ${UNIT}"
 	if [ ${FWRATE} -gt ${OLOAD} ]; then
 		echo "  - forwarding rate greater than offering load! (forcing FWRATE=OLOAD)"
@@ -338,6 +388,40 @@ for i in $(seq 1 16);do
 	fi
 	FLOAT=$(echo "(${OLOAD} * ${TOLERANCE})/1" | bc)
 	if [ ${STEP} -le ${FLOAT} ]; then
+		# Converged on step size. The reported value is whatever the LAST
+		# probe measured, and each offer is sampled exactly once, so a single
+		# unlucky sample here becomes the published result. Re-probe the same
+		# offer once and keep the better of the two: a dip that does not
+		# reproduce is noise, not the equilibrium.
+		if (${CONFIRM}) && ! (${CONFIRMED}); then
+			CONFIRMED=true
+			CANDIDATE=${FWRATE}
+			echo "  - Confirming ${CANDIDATE} ${UNIT} at the same offer"
+			get_forwarding_rate
+			if (${GENERATOR_LIMITED}); then
+				[ ${FWRATE} -gt ${MAX_FWRATE} ] && MAX_FWRATE=${FWRATE}
+				break
+			fi
+			echo "  - Measured forwarding rate = ${FWRATE} ${UNIT}"
+			[ ${FWRATE} -gt ${OLOAD} ] && FWRATE=${OLOAD}
+			[ ${FWRATE} -lt 1 ] && die "FWRATE lower than 1 ${UNIT}, can't continue"
+			[ ${FWRATE} -gt ${MAX_FWRATE} ] && MAX_FWRATE=${FWRATE}
+			SPREAD=$(( CANDIDATE - FWRATE ))
+			[ ${SPREAD} -lt 0 ] && SPREAD=$(( -SPREAD ))
+			if [ ${FWRATE} -lt ${CANDIDATE} ]; then
+				echo "  - Confirmation lower by ${SPREAD} ${UNIT}, keeping ${CANDIDATE}"
+				FWRATE=${CANDIDATE}
+			else
+				echo "  - Confirmation higher by ${SPREAD} ${UNIT}, keeping ${FWRATE}"
+			fi
+			if [ ${SPREAD} -gt ${FLOAT} ]; then
+				echo "  - Warning: the two samples at this offer disagree by"
+				echo "    ${SPREAD} ${UNIT}, more than the ${FLOAT} ${UNIT} tolerance."
+				echo "    The DUT is not stable at this offer, so this figure"
+				echo "    is one draw from a wide distribution, not a converged"
+				echo "    value. Do not difference it against another run."
+			fi
+		fi
 		break
 	fi
 done

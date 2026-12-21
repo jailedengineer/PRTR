@@ -12,24 +12,42 @@ usage () {
 	echo "$0 full_vm1        for configuring VM1 of lab Full"
 	echo "$0 frr_vm3         for configuring VM3 of lab FRR"
 	echo "Lab list:"
-	echo "-bird_jails: https://prtr.net/documentation/examples/simple_bgp-rip-ospf_lab_with_bird"
-	echo "-bgp: https://prtr.net/documentation/examples/bgp_route_reflector_and_confederation_using_quagga_and_bird"
-	echo "-ecmp: https://prtr.net/documentation/examples/ecmp"
-	echo "-fairshape: https://prtr.net/documentation/examples/fair_traffic_shaping_per_ip_with_ipfw-dummynet"
-	echo "-full: https://prtr.net/documentation/examples/maximum_prtr_features_lab"
-	echo "-vrrp: https://prtr.net/documentation/examples/simple_vrrp_lab"
-	echo "-frr: https://prtr.net/documentation/examples/simple_bgp-rip-ospf_lab"
+	echo "-admin: config, autosave, system and upgrade tools (regression only)"
+	echo "-accounting: https://bsdrp.net/documentation/examples/per-customer-traffic-accounting"
+	echo "-anycast: https://bsdrp.net/documentation/examples/anycast-dns-failover-with-exabgp"
+	echo "-branch: https://bsdrp.net/documentation/examples/branch-office-ecmp-over-wireguard"
+	echo "-bng: https://bsdrp.net/documentation/examples/broadband-gateway-pppoe-dhcpv6-pd"
+	echo "-bird_jails: https://bsdrp.net/documentation/examples/simple_bgp-rip-ospf_lab_with_bird"
+	echo "-bgp: https://bsdrp.net/documentation/examples/bgp-route-reflector-and-confederation-using-frr-and-bird"
+	echo "-dhcp: https://bsdrp.net/documentation/examples/dhcp-relay-and-server-lab"
+	echo "-ecmp: https://bsdrp.net/documentation/examples/ecmp"
+	echo "-fairshape: https://bsdrp.net/documentation/examples/fair_traffic_shaping_per_ip_with_ipfw-dummynet"
+	echo "-full: https://bsdrp.net/documentation/examples/maximum_bsdrp_features_lab"
+	echo "-vrrp: https://bsdrp.net/documentation/examples/simple_vrrp_lab"
+	echo "-frr: https://bsdrp.net/documentation/examples/simple_bgp-rip-ospf_lab"
 	echo "-frr_jails: same as previous but with jails"
-	echo "-graphpath: https://prtr.net/documentation/examples/graphpath"
-	echo "-jailpf: https://prtr.net/documentation/examples/multi-tenant_ha_pf_firewalls"
-	echo "-mlppp: https://prtr.net/documentation/examples/aggregating_multiple_isp_links"
-	echo "-mlvpn: https://prtr.net/documentation/examples/aggregating_multiple_isp_links_with_mlvpn"
-	echo "-pimsm: https://prtr.net/documentation/examples/multicast_with_pim-sm"
-	echo "-vpn: https://prtr.net/documentation/examples/gre_ipsec_and_openvpn"
+	echo "-graphpath: https://bsdrp.net/documentation/examples/graphpath"
+	echo "-ipv6only: https://bsdrp.net/documentation/examples/ipv6-only-access-with-nat64-and-464xlat"
+	echo "-ixp: https://bsdrp.net/documentation/examples/ixp-route-server"
+	echo "-jailpf: https://bsdrp.net/documentation/examples/multi-tenant_ha_pf_firewalls"
+	echo "-mlppp: https://bsdrp.net/documentation/examples/aggregating_multiple_isp_links"
+	echo "-mlvpn: https://bsdrp.net/documentation/examples/aggregating_multiple_isp_links_with_mlvpn"
+	echo "-pimsm: https://bsdrp.net/documentation/examples/multicast_with_pim-sm"
+	echo "-pimssm: https://bsdrp.net/documentation/examples/multicast-with-pim-ssm"
+	echo "-rpki: https://bsdrp.net/documentation/examples/rpki-route-origin-validation"
+	echo "-rtbh: https://bsdrp.net/documentation/examples/rtbh-ddos-mitigation"
+	echo "-vpn: https://bsdrp.net/documentation/examples/gre_ipsec_and_openvpn"
 	exit 1
 }
 
 ### Full (maximum) features labs ###
+
+# WireGuard key pairs for the full lab tunnel R1 <-> R4. Published lab
+# keys: never reuse them outside this lab.
+WG_R1_PRIV="QOPbglABUE28AP7cH1/R40MRONJtCEb5D7oQsgf/SVQ="
+WG_R1_PUB="3xjpq+PndmpyTXkMqmz52M1nqiOk1aimy58gazKSJRk="
+WG_R4_PRIV="qIHrERRZTror61kg2ZnoaxrNbf2izR7midw3VJtgiXo="
+WG_R4_PUB="UeBvgWgycdsjJFw+79yOz9wFhYkMERFA7kU2mN9RdR0="
 
 full_vm1 () {
 sysrc hostname=R1 \
@@ -40,14 +58,44 @@ sysrc hostname=R1 \
 	ifconfig_lagg0="laggproto loadbalance laggport em0 SYNCDHCP" \
 	ifconfig_lagg0_ipv6="inet6 accept_rtadv" \
 	rtsold_enable=yes \
-	sshd_enable=yes
+	dhcp6c_enable=YES \
+	dhcp6c_interfaces=lagg0 \
+	sshd_enable=yes \
+	wireguard_enable=YES \
+	wireguard_interfaces="wg0"
 ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# DHCPv6 address from dhcp6s on R3, through R2's dhcp6relay. SLAAC keeps
+# providing the default route and its own address.
+cat > /usr/local/etc/dhcp6c.conf <<EOF
+interface lagg0 {
+	send ia-na 0;
+};
+id-assoc na 0 {
+};
+EOF
+# WireGuard road warrior to R4's loopback. Lab keys, never reuse them.
+mkdir -p /usr/local/etc/wireguard
+cat > /usr/local/etc/wireguard/wg0.conf <<EOF
+[Interface]
+PrivateKey = ${WG_R1_PRIV}
+Address = 10.9.14.1/24, 2001:db8:914::1/64
+
+[Peer]
+PublicKey = ${WG_R4_PUB}
+Endpoint = 10.0.0.4:51820
+AllowedIPs = 10.9.14.0/24, 2001:db8:914::/64
+PersistentKeepalive = 10
+EOF
+chmod 600 /usr/local/etc/wireguard/wg0.conf
 /usr/local/sbin/config save
 hostname R1
 service routing restart || true
 service netif restart
 service rtsold start
+service dhcp6c start
 service sshd start
+# wg-quick backgrounds a route monitor that keeps the caller's output open.
+service wireguard start > /dev/null 2>&1
 echo "VM1 configured"
 }
 
@@ -69,6 +117,10 @@ sysrc hostname=R2 \
 	dhcprelya_enable=YES \
 	dhcprelya_servers="10.0.45.5" \
 	dhcprelya_ifaces=em0 \
+	dhcp6relay_enable=YES \
+	dhcp6relay_interfaces=em0 \
+	dhcp6relay_flags="-r em1.23 -s 2001:db8:23::3" \
+	lldpd_enable=YES \
 	mpd_enable=YES \
 	mpd_flags="-b -s ppp" \
 	ipsec_enable=YES \
@@ -77,6 +129,69 @@ sysrc hostname=R2 \
 	kld_list+=" carp"
 kldstat -q -m carp || kldload carp
 ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# Tunnels to R4, set AFTER the rewrite above: "vxlanremote" and
+# "geneveremote" contain "em".
+# - ipsec0: route-based IPsec (if_ipsec), keyed by strongSwan (reqid 100),
+#   underlay 10.0.23.2 <-> 10.0.34.4 so it stays clear of the PPTP endpoints
+# - vxlan0: VXLAN over the IPv4 loopbacks
+# - geneve0: GENEVE over the IPv6 loopbacks
+kldstat -q -m ipsec || kldload ipsec
+sysrc kld_list+=" ipsec" \
+	cloned_interfaces+=" ipsec0 vxlan0 geneve0" \
+	create_args_ipsec0="reqid 100" \
+	ifconfig_ipsec0="inet tunnel 10.0.23.2 10.0.34.4" \
+	ifconfig_ipsec0_alias0="inet 10.8.24.2/32 10.8.24.4" \
+	ifconfig_ipsec0_ipv6="inet6 2001:db8:824::2 prefixlen 64" \
+	create_args_vxlan0="vxlanid 42 vxlanlocal 10.0.0.2 vxlanremote 10.0.0.4" \
+	ifconfig_vxlan0="inet 10.7.24.2/24" \
+	create_args_geneve0="geneveid 43 genevelocal 2001:db8::2 geneveremote 2001:db8::4" \
+	ifconfig_geneve0="inet 10.7.25.2/24" \
+	ifconfig_geneve0_ipv6="inet6 2001:db8:725::2 prefixlen 64" \
+	strongswan_enable=YES \
+	strongswan_interface=vici > /dev/null
+# R2 initiates; close_action restarts the tunnel if R4 tears it down.
+# trap|start: if the first attempt fails (R4 not yet configured answers
+# NO_PROPOSAL_CHOSEN, which strongSwan never retries), traffic entering
+# ipsec0 (reqid 100) triggers a new one.
+cat > /usr/local/etc/swanctl/swanctl.conf <<EOF
+connections {
+	r2r4 {
+		version = 2
+		local_addrs = 10.0.23.2
+		remote_addrs = 10.0.34.4
+		keyingtries = 0
+		dpd_delay = 10s
+		local {
+			auth = psk
+			id = r2
+		}
+		remote {
+			auth = psk
+			id = r4
+		}
+		children {
+			ipsec0 {
+				mode = tunnel
+				reqid = 100
+				policies = no
+				local_ts = 0.0.0.0/0, ::/0
+				remote_ts = 0.0.0.0/0, ::/0
+				esp_proposals = aes256gcm16
+				start_action = trap|start
+				dpd_action = restart
+				close_action = start
+			}
+		}
+	}
+}
+secrets {
+	ike-r2r4 {
+		id-r2 = r2
+		id-r4 = r4
+		secret = "labsecret"
+	}
+}
+EOF
 
 cat > /usr/local/etc/mpd5/if-up.sh <<EOF
 #!/bin/sh
@@ -201,6 +316,7 @@ log syslog
 interface ng0
  ip ospf message-digest-key 1 md5 superpass
  ip ospf network point-to-point
+ ip ospf bfd
  ipv6 ospf6 passive
 exit
 !
@@ -216,6 +332,7 @@ exit
 !
 interface ng1
  ipv6 ospf6 network point-to-point
+ ipv6 ospf6 bfd
  ipv6 ospf6 area 0.0.0.0
 exit
 !
@@ -224,8 +341,10 @@ router-id 0.0.0.2
 router bgp 100
  neighbor 10.0.23.3 remote-as 100
  neighbor 10.0.23.3 password abigpassword
+ neighbor 10.0.23.3 bfd
  neighbor 2001:db8:23::3 remote-as 100
  neighbor 2001:db8:23::3 password abigpassword
+ neighbor 2001:db8:23::3 bfd
  !
  address-family ipv4 unicast
   network 10.0.0.2/32
@@ -255,6 +374,24 @@ exit
 !
 EOF
 
+# R2 is the PIM Candidate-BSR, and only that: R4 runs FRR's pimd as the
+# sole Candidate-RP, so that every Bootstrap on the wire carries an RP the
+# other implementation wrote the Advertisement for. Overrides the packaged
+# pimd.conf, which makes every router both CBSR and CRP.
+# The BSR address is pinned to ng0 and that is load-bearing. Bootstrap
+# messages are flooded hop by hop with an RPF check towards the BSR, so the
+# BSR address must be reachable over a PIM-enabled path from every PIM
+# router. R3 runs no PIM, which rules out lo1 (10.0.0.2) and vtnet1.23
+# (10.0.23.2): R4's RPF to either goes via R3 and the BSM is dropped.
+# Unpinned, pimd takes its highest active address, which at boot is
+# 10.0.23.2 because the PPP links are not up yet -- so it silently picks the
+# one path that cannot work. "ng0" rather than 10.4.24.2 because the name
+# survives the em->vtnet rewrite the other labs' configs go through.
+cat > /usr/local/etc/pimd.conf <<EOF
+bsr-candidate ng0 priority 200
+spt-threshold packets 0 interval 100
+EOF
+
 /usr/local/sbin/config save
 hostname R2
 service netif restart
@@ -262,8 +399,18 @@ service ipsec start
 service rtadvd start
 service frr start
 service dhcprelya start
+# Relays R1's DHCPv6 to dhcp6s on R3. "-r" names the interface towards the
+# server: dhcp6relay drops a reply arriving on any interface other than that
+# one or the client side, so the server sits behind the fixed VLAN 23 link
+# rather than behind a PPTP tunnel.
+service dhcp6relay start
+service lldpd start
 service mpd5 start
 service pimd start
+# After "service ipsec start": its ipsec.conf begins with "flush". The
+# redirection: charon, started through daemon(8), keeps the caller's output
+# open, which would hang whatever reads it (cloud-init).
+service strongswan start > /dev/null 2>&1
 echo "VM2 configured"
 }
 
@@ -276,9 +423,23 @@ sysrc hostname=R3 \
 	ifconfig_em2="inet 10.0.34.3/24 mtu 1528" \
 	ifconfig_em2_ipv6="inet6 2001:db8:34::3 prefixlen 64" \
 	bird_enable=YES \
+	dhcp6s_enable=YES \
+	dhcp6s_interface=em1.23 \
 	pf_enable=YES \
 	pf_rules="/etc/pf.conf"
 ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+
+# DHCPv6 server for R1's LAN, reached through R2's dhcp6relay. The pool is
+# bound to the interface the relayed requests arrive on.
+cat > /usr/local/etc/dhcp6s.conf <<EOF
+interface em1.23 {
+	address-pool r1lan 3600;
+};
+pool r1lan {
+	range 2001:db8:12::100 to 2001:db8:12::1ff;
+};
+EOF
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /usr/local/etc/dhcp6s.conf
 
 cat > /etc/pf.conf <<EOF
 #Variables definitions
@@ -312,7 +473,12 @@ cat > /etc/pf.conf <<EOF
 #pass in quick on \$TO_R4_if proto gre from \$R4 to \$R2 queue VPN4_TO_R4
 #pass out quick on \$TO_R2_if proto gre from \$R4 to \$R2 queue VPN4_TO_R2
 
-# ALTQ is disabled since PRTR 1.81 (too much performance impact)
+# ALTQ is disabled since BSDRP 1.81 (too much performance impact)
+
+# Drop transit TCP to port 2323, IPv4 and IPv6. Nothing listens there:
+# without this rule a connection gets "Connection refused", with it the
+# SYN is silently dropped and the connection times out.
+block drop in quick proto tcp to port 2323 label "lab-block-2323"
 pass all
 EOF
 
@@ -364,6 +530,13 @@ protocol rip ng R4inet6 {
     };
 }
 
+# BFD for the BGP sessions with R2 (FRR bfdd at the other end)
+protocol bfd {
+}
+
+# "direct": bird treats an iBGP neighbor as multihop by default and would
+# then ask for a multihop BFD session, which FRR's single-hop one never
+# matches. R2 is on the VLAN 23 link.
 protocol bgp R2inet4 {
     local as 100;
     # Bird creates IPSEC SAD entry automatically but it need to know the source IP address
@@ -372,6 +545,8 @@ protocol bgp R2inet4 {
     neighbor 10.0.23.2 as 100;
     authentication md5;
     password "abigpassword";
+    direct;
+    bfd on;
     ipv4 {
         import all;
         export all;
@@ -386,9 +561,32 @@ protocol bgp R2inet6 {
     neighbor 2001:db8:23::2 as 100;
     authentication md5;
     password "abigpassword";
+    direct;
+    bfd on;
     ipv6 {
         import all;
         export all;
+    };
+}
+
+# ExaBGP on R4 injects TEST-NET prefixes; R2inet4/6 pass them on to R2
+protocol bgp EXA4 {
+    local as 100;
+    source address 10.0.34.3;
+    neighbor 10.0.34.4 as 65004;
+    ipv4 {
+        import all;
+        export none;
+    };
+}
+
+protocol bgp EXA6 {
+    local as 100;
+    source address 2001:db8:34::3;
+    neighbor 2001:db8:34::4 as 65004;
+    ipv6 {
+        import all;
+        export none;
     };
 }
 EOF
@@ -398,6 +596,7 @@ hostname R3
 service netif restart
 service pf start
 service bird start
+service dhcp6s start
 echo "VM3 configured"
 }
 
@@ -407,6 +606,7 @@ sysrc hostname=R4 \
 	ifconfig_em3_ipv6="inet6 2001:db8:45::4 prefixlen 64" \
 	ifconfig_em2="10.0.34.4/24 mtu 1528" \
 	ifconfig_em2_ipv6="inet6 2001:db8:34::4 prefixlen 64" \
+	ifconfig_em2_alias0="inet 10.0.34.44/32" \
 	cloned_interfaces="lo1" \
 	ifconfig_lo1="inet 10.0.0.4/32" \
 	ifconfig_lo1_ipv6="inet6 2001:db8::4 prefixlen 128" \
@@ -419,8 +619,114 @@ sysrc hostname=R4 \
 	ipfw_netflow_ip=10.0.45.5 \
 	ipfw_netflow_port=2055 \
 	ipfw_netflow_version=9 \
-	pimd_enable=YES
+	pimd_enable=NO
+# R4 runs FRR's pimd instead of net/pimd: one multicast routing daemon per
+# host, they cannot share the kernel's MRT socket.
 ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# pimd is not in the rc script's default frr_daemons list, so name it
+# explicitly. This MUST come after the em->vtnet rewrite above: that sed is a
+# blunt global substitution and "frr_daemons" itself contains "em", so
+# setting it in the sysrc block leaves "frr_davtnetons" in rc.conf and FRR
+# silently starts its default daemon set instead. It must still precede
+# "service frr start" below.
+
+sysrc frr_daemons="mgmtd zebra bfdd isisd ospfd ospf6d ripd ripngd staticd pimd" > /dev/null
+# Tunnels to R2 (see R2 for the details), also after the em->vtnet rewrite,
+# and the WireGuard server for R1.
+kldstat -q -m ipsec || kldload ipsec
+sysrc kld_list+=" ipsec" \
+	cloned_interfaces+=" ipsec0 vxlan0 geneve0" \
+	create_args_ipsec0="reqid 100" \
+	ifconfig_ipsec0="inet tunnel 10.0.34.4 10.0.23.2" \
+	ifconfig_ipsec0_alias0="inet 10.8.24.4/32 10.8.24.2" \
+	ifconfig_ipsec0_ipv6="inet6 2001:db8:824::4 prefixlen 64" \
+	create_args_vxlan0="vxlanid 42 vxlanlocal 10.0.0.4 vxlanremote 10.0.0.2" \
+	ifconfig_vxlan0="inet 10.7.24.4/24" \
+	create_args_geneve0="geneveid 43 genevelocal 2001:db8::4 geneveremote 2001:db8::2" \
+	ifconfig_geneve0="inet 10.7.25.4/24" \
+	ifconfig_geneve0_ipv6="inet6 2001:db8:725::4 prefixlen 64" \
+	strongswan_enable=YES \
+	strongswan_interface=vici \
+	wireguard_enable=YES \
+	wireguard_interfaces="wg0" \
+	exabgp_enable=YES \
+	lldpd_enable=YES > /dev/null
+# ExaBGP injects TEST-NET prefixes into bird on R3, which passes them on to
+# R2's FRR. Separate sessions per address family, like R2 <-> R3.
+cat > /usr/local/etc/exabgp/exabgp.conf <<EOF
+neighbor 10.0.34.3 {
+	router-id 10.0.0.4;
+	local-address 10.0.34.4;
+	local-as 65004;
+	peer-as 100;
+	family {
+		ipv4 unicast;
+	}
+	static {
+		route 192.0.2.0/24 next-hop 10.0.34.4;
+	}
+}
+neighbor 2001:db8:34::3 {
+	router-id 10.0.0.4;
+	local-address 2001:db8:34::4;
+	local-as 65004;
+	peer-as 100;
+	family {
+		ipv6 unicast;
+	}
+	static {
+		route 2001:db8:ffff::/48 next-hop 2001:db8:34::4;
+	}
+}
+EOF
+# R4 only responds: R2 initiates and restarts the tunnel.
+cat > /usr/local/etc/swanctl/swanctl.conf <<EOF
+connections {
+	r2r4 {
+		version = 2
+		local_addrs = 10.0.34.4
+		remote_addrs = 10.0.23.2
+		dpd_delay = 10s
+		local {
+			auth = psk
+			id = r4
+		}
+		remote {
+			auth = psk
+			id = r2
+		}
+		children {
+			ipsec0 {
+				mode = tunnel
+				reqid = 100
+				policies = no
+				local_ts = 0.0.0.0/0, ::/0
+				remote_ts = 0.0.0.0/0, ::/0
+				esp_proposals = aes256gcm16
+			}
+		}
+	}
+}
+secrets {
+	ike-r2r4 {
+		id-r2 = r2
+		id-r4 = r4
+		secret = "labsecret"
+	}
+}
+EOF
+mkdir -p /usr/local/etc/wireguard
+cat > /usr/local/etc/wireguard/wg0.conf <<EOF
+[Interface]
+PrivateKey = ${WG_R4_PRIV}
+ListenPort = 51820
+Address = 10.9.14.4/24, 2001:db8:914::4/64
+
+[Peer]
+PublicKey = ${WG_R1_PUB}
+AllowedIPs = 10.9.14.1/32, 2001:db8:914::1/128
+EOF
+chmod 600 /usr/local/etc/wireguard/wg0.conf
 
 cat > /usr/local/etc/frr/frr.conf <<EOF
 frr version 9.1
@@ -433,18 +739,23 @@ interface em3
  ip ospf passive
  ipv6 ospf6 passive
  ipv6 ospf6 area 0.0.0.0
- ipv6 router isis PRTR
+ ipv6 router isis BSDRP
+ ip pim
 exit
 !
 interface ng0
  ip ospf message-digest-key 1 md5 superpass
  ip ospf network point-to-point
+ ip ospf bfd
  ipv6 ospf6 passive
+ ip pim
 exit
 !
 interface ng1
  ipv6 ospf6 network point-to-point
+ ipv6 ospf6 bfd
  ipv6 ospf6 area 0.0.0.0
+ ip pim
 exit
 !
 !
@@ -453,8 +764,14 @@ interface vtnet3
  ip ospf passive
  ipv6 ospf6 passive
  ipv6 ospf6 area 0.0.0.0
-ipv6 router isis PRTR
+ipv6 router isis BSDRP
+ ip pim
  exit
+!
+! lo1 carries the Candidate-RP address advertised by "router pim" below.
+interface lo1
+ ip pim
+exit
 !
 router-id 0.0.0.4
 !
@@ -494,6 +811,14 @@ router isis PRTR
 exit
 !
 bfd
+exit
+!
+! R4 is the PIM Candidate-RP; R2 (net/pimd) is the Candidate-BSR. Never both
+! on one router: an FRR that is itself the BSR never puts its own
+! Candidate-RP into the Bootstrap it originates, so the RP set stays empty.
+router pim
+ bsr candidate-rp priority 20 source address 10.0.0.4
+ bsr candidate-rp group 224.0.0.0/4
 exit
 !
 EOF
@@ -615,6 +940,15 @@ kldstat -q -m dummynet || kldload dummynet
 \${fwcmd} add pipe 41 all from 10.0.0.2 to 10.0.0.4 in via any
 \${fwcmd} add pipe 60 all from 2001:db8::4 to 2001:db8::2 out via any
 \${fwcmd} add pipe 61 all from 2001:db8::2 to 2001:db8::4 in via any
+# NAT: jail6's LAN (10.0.56.0/24) reaches R3's 10.0.34.0/24, which has no
+# route back to it, as 10.0.34.44. A dedicated alias keeps the inbound rule
+# from catching any other flow to R4 (the IPsec underlay ends on 10.0.34.4).
+# Numbered after the netflow ngtee (01000): with one_pass, a nat rule ends
+# ipfw processing.
+kldstat -q -m ipfw_nat || kldload ipfw_nat
+\${fwcmd} nat 1 config ip 10.0.34.44 log
+\${fwcmd} add 1100 nat 1 ip4 from 10.0.56.0/24 to 10.0.34.0/24 out
+\${fwcmd} add 1200 nat 1 ip4 from any to 10.0.34.44 in
 # We don't want to block traffic, only shape some.
 # IMPORTANT: number the catch-all allow at 65000 so the ipfw_netflow rc.d
 # script's default ngtee rule (01000) lands BEFORE this allow and gets to
@@ -633,7 +967,26 @@ service mpd5 start
 service ipfw start
 service sysctl reload
 service ipfw_netflow start
-service pimd start
+# See R2 and R1 for why these two starts are redirected.
+service strongswan start > /dev/null 2>&1
+service wireguard start > /dev/null 2>&1
+# The python daemon may keep the caller's output open, like charon.
+service exabgp start > /dev/null 2>&1
+# LLDP neighbor R2 over vxlan0: the lab's host bridges drop the LLDP
+# multicast address (802.1D reserved), so only overlays see neighbors.
+service lldpd start
+# NetFlow v9 data records are useless to a collector until it has seen the
+# template. ng_netflow only appends the template when
+# time_uptime >= templ_time + templ_last_ts (netflow_v9.c), and templ_last_ts
+# starts at 0, so with the 600s default the first 10 minutes of uptime are
+# exported untemplated and dropped by nfacctd. Shorten the interval so the
+# very first export datagram carries the template.
+# Non-fatal: a failed tuning knob must not abort the rest of VM4's setup
+# under 'set -e'.
+ngctl msg netflow: settemplate '{ time=60 packets=20 }' || \
+	echo "WARNING: can't shorten ng_netflow v9 template interval"
+# No "service pimd start" here: R4's PIM is FRR's pimd, started by
+# "service frr start" above via frr_daemons.
 echo "VM4 configured"
 }
 
@@ -677,9 +1030,19 @@ sysrc -f /etc/jails/jail5/rc.conf hostname=jail5 \
 	dhcpd_conf="/usr/local/etc/dhcpd.conf" \
 	frr_enable=YES \
 	nfacctd_enable=YES \
-	pimd_enable=YES
+	pimd_enable=YES \
+	lldpd_enable=YES
 ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/jails/jail5/rc.conf
 mkdir -p /etc/jails/jail5/local/frr
+# jail5 is a plain PIM router and last-hop DR: neither Candidate-BSR nor
+# Candidate-RP. R2 is the CBSR, R4 (FRR) the sole CRP. Overrides the
+# packaged pimd.conf, which makes every router both. Two hops from the BSR,
+# so jail5 learning the RP proves FRR relayed R2's Bootstrap onward.
+# /etc/jails/jail5/local/<f> is the jail's /usr/local/etc/<f>.
+cat > /etc/jails/jail5/local/pimd.conf <<EOF
+spt-threshold packets 0 interval 100
+EOF
+
 cat > /etc/jails/jail5/local/dhcpd.conf <<EOF
 option domain-name "prtr.net";
 default-lease-time 600;
@@ -763,6 +1126,7 @@ sysrc -f /etc/jails/jail6/rc.conf hostname=jail6 \
 	ifconfig_lagg0_ipv6="inet6 accept_rtadv" \
 	rtsold_enable=YES \
 	bsnmpd_enable=YES \
+	lldpd_enable=YES \
 	gateway_enable=NO \
 	ipv6_gateway_enable=NO
 
@@ -3409,6 +3773,139 @@ service routing restart
 /usr/local/sbin/config save
 }
 
+### PIM Source Specific Multicast lab ###
+# Same wiring as the pimsm lab, but PIM-SSM needs neither a Rendez-vous
+# Point nor a Bootstrap Router: receivers ask for an explicit (S,G) with
+# IGMPv3, so VM2 and VM3 only declare the SSM group range.
+# VM1 carries a second address (10.0.12.11) used as a decoy source: a
+# receiver joined to 10.0.12.1 must not get its traffic.
+
+pimssm_vm1 () {
+sysrc hostname=VM1 \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em0="inet 10.0.12.1/24" \
+	ifconfig_em0_alias0="inet 10.0.12.11/32" \
+	defaultrouter=10.0.12.2
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+service hostname restart
+service netif restart
+service routing restart
+/usr/local/sbin/config save
+}
+
+pimssm_vm2 () {
+sysrc hostname=VM2 \
+	gateway_enable=YES \
+	ipv6_gateway_enable=YES \
+	ifconfig_em0="inet 10.0.12.2/24" \
+	ifconfig_em1="inet 10.0.23.2/24" \
+	defaultrouter=10.0.23.3 \
+	pimd_enable=yes
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+cat > /usr/local/etc/pimd.conf <<EOF
+ssm-range default
+EOF
+service hostname restart
+service netif restart
+service routing restart
+service pimd start
+/usr/local/sbin/config save
+}
+
+pimssm_vm3 () {
+sysrc hostname=VM3 \
+	gateway_enable=YES \
+	ipv6_gateway_enable=YES \
+	ifconfig_em1="inet 10.0.23.3/24" \
+	ifconfig_em2="inet 10.0.34.3/24" \
+	defaultrouter=10.0.23.2 \
+	pimd_enable=yes
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+cat > /usr/local/etc/pimd.conf <<EOF
+ssm-range default
+EOF
+service hostname restart
+service netif restart
+service routing restart
+service pimd start
+/usr/local/sbin/config save
+}
+
+pimssm_vm4 () {
+sysrc hostname=VM4 \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em2="inet 10.0.34.4/24" \
+	defaultrouter=10.0.34.3
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+service hostname restart
+service netif restart
+service routing restart
+/usr/local/sbin/config save
+}
+
+### DHCP relay and server lab ###
+# VM1 (client) --- 10.0.12.0/24 --- VM2 (router and relay)
+# VM2 --- 10.0.23.0/24 --- VM3 (server)
+# Both the relay and the server are dnsmasq: it does the two roles with
+# one daemon. DNS is disabled (port=0), only DHCP is used here.
+
+dhcp_vm1 () {
+sysrc hostname=VM1 \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em0=SYNCDHCP
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+service hostname restart
+service netif restart
+service routing restart
+/usr/local/sbin/config save
+}
+
+dhcp_vm2 () {
+sysrc hostname=VM2 \
+	gateway_enable=YES \
+	ipv6_gateway_enable=YES \
+	ifconfig_em0="inet 10.0.12.2/24" \
+	ifconfig_em1="inet 10.0.23.2/24" \
+	dnsmasq_enable=YES
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+cat > /usr/local/etc/dnsmasq.conf <<EOF
+port=0
+log-dhcp
+dhcp-relay=10.0.12.2,10.0.23.3
+EOF
+service hostname restart
+service netif restart
+service routing restart
+service dnsmasq start
+/usr/local/sbin/config save
+}
+
+dhcp_vm3 () {
+sysrc hostname=VM3 \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em1="inet 10.0.23.3/24" \
+	defaultrouter=10.0.23.2 \
+	dnsmasq_enable=YES
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# The 10.0.12.0/24 pool is reached through a relay: dnsmasq cannot guess
+# the netmask of a subnet it has no interface on, so it has to be given.
+cat > /usr/local/etc/dnsmasq.conf <<EOF
+port=0
+log-dhcp
+dhcp-range=10.0.12.100,10.0.12.200,255.255.255.0,12h
+dhcp-option=3,10.0.12.2
+EOF
+service hostname restart
+service netif restart
+service routing restart
+service dnsmasq start
+/usr/local/sbin/config save
+}
+
 ecmp_vm1 () {
 sysrc hostname=VM1 \
 	gateway_enable=NO \
@@ -3446,14 +3943,11 @@ service routing restart
 #   VM2 vtnet3 <-> VM3 vtnet3   = 10.0.232.0/24   (ECMP path 2, shared LAN)
 #   VM3 vtnet2 <-> VM4 vtnet2   = 10.0.34.0/24    (server downlink)
 #
-# !!! WARNING: a bhyve lab will NOT exercise ECMP !!!
-# bhyve's virtio-net (vtnet) has no multi-queue support: the host stack uses
-# a single RSS bucket per interface and assigns the same flow-id to every
-# packet, so FreeBSD's ECMP next-hop selection collapses onto one path and
-# all traffic ends up using a single link. These ecmp_vm* functions are only
-# useful to validate the routing configuration. To observe real load
-# distribution across both paths, run the lab on physical hardware with
-# multi-queue NICs (igb(4), cxgbe(4), mlxen(4), etc.).
+# bhyve's virtio-net (vtnet) has a single queue and gives every packet the
+# same flowid, so FreeBSD's ECMP next-hop selection would collapse onto one
+# path. VM2 and VM3 set net.route.hash_forward=1, which hashes forwarded
+# packets that arrive without a flow hash, so the flows spread over both
+# paths.
 
 ecmp_vm2 () {
 sysrc hostname=VM2 \
@@ -3471,6 +3965,8 @@ sysrc hostname=VM2 \
 	ipv6_static_routes="MPATH1 MPATH2" \
 	ipv6_route_MPATH1="2001:db8:: -prefixlen 32 2001:db8:231::3" \
 	ipv6_route_MPATH2="2001:db8:: -prefixlen 32 2001:db8:232::3"
+echo "net.route.hash_forward=1" >> /etc/sysctl.conf
+sysctl net.route.hash_forward=1
 service hostname restart
 service netif restart
 service routing restart
@@ -3493,6 +3989,8 @@ sysrc hostname=VM3 \
 	ipv6_static_routes="MPATH1 MPATH2" \
 	ipv6_route_MPATH1="2001:db8:: -prefixlen 32 2001:db8:231::2" \
 	ipv6_route_MPATH2="2001:db8:: -prefixlen 32 2001:db8:232::2"
+echo "net.route.hash_forward=1" >> /etc/sysctl.conf
+sysctl net.route.hash_forward=1
 service hostname restart
 service netif restart
 service routing restart
@@ -3693,6 +4191,1586 @@ service hostname restart
 service netif restart
 service routing restart
 /usr/local/sbin/config save
+}
+
+### Anycast DNS lab ###
+# VM1 (client) --- 10.0.12.0/24 --- VM2 (edge router, FRR, AS 65000)
+# VM2 --- 10.0.23.0/24 --- VM3 (DNS site A, AS 65053)
+# VM2 --- 10.0.24.0/24 --- VM4 (DNS site B, AS 65053)
+# Both sites answer DNS on the same anycast address, 192.0.2.53 and
+# 2001:db8:53::53. On each site, ExaBGP's healthcheck queries the local
+# dnsmasq every second and announces the anycast address only while it
+# answers. Site A announces MED 100 and site B MED 200, so the edge prefers
+# A and falls back to B when A's DNS stops answering.
+
+anycast_vm1 () {
+sysrc hostname=client \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em0="inet 10.0.12.1/24" \
+	ifconfig_em0_ipv6="inet6 2001:db8:12::1 prefixlen 64" \
+	defaultrouter=10.0.12.2 \
+	ipv6_defaultrouter=2001:db8:12::2
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+echo "VM1 (client) configured"
+}
+
+anycast_vm2 () {
+sysrc hostname=edge \
+	ifconfig_em0="inet 10.0.12.2/24" \
+	ifconfig_em0_ipv6="inet6 2001:db8:12::2 prefixlen 64" \
+	ifconfig_em1="inet 10.0.23.2/24" \
+	ifconfig_em1_ipv6="inet6 2001:db8:23::2 prefixlen 64" \
+	ifconfig_em2="inet 10.0.24.2/24" \
+	ifconfig_em2_ipv6="inet6 2001:db8:24::2 prefixlen 64" \
+	frr_enable=YES
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# Short timers: if a whole site dies (not just its DNS daemon), the
+# session drops after 9s instead of the default 180s hold time.
+cat > /usr/local/etc/frr/frr.conf <<EOF
+frr defaults traditional
+hostname edge
+log syslog
+!
+router bgp 65000
+ bgp router-id 10.0.0.2
+ no bgp ebgp-requires-policy
+ neighbor SITES4 peer-group
+ neighbor SITES4 remote-as 65053
+ neighbor SITES4 timers 3 9
+ neighbor SITES6 peer-group
+ neighbor SITES6 remote-as 65053
+ neighbor SITES6 timers 3 9
+ neighbor 10.0.23.3 peer-group SITES4
+ neighbor 10.0.24.4 peer-group SITES4
+ neighbor 2001:db8:23::3 peer-group SITES6
+ neighbor 2001:db8:24::4 peer-group SITES6
+ !
+ address-family ipv4 unicast
+  no neighbor SITES6 activate
+ exit-address-family
+ !
+ address-family ipv6 unicast
+  neighbor SITES6 activate
+ exit-address-family
+exit
+!
+EOF
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service frr start
+echo "VM2 (edge) configured"
+}
+
+# Site configuration shared by VM3 (A) and VM4 (B).
+# $1: site letter, $2: VM number (last octet), $3: MED announced when up
+anycast_site () {
+local site=$1 n=$2 med=$3
+sysrc hostname=site${site} \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em1="inet 10.0.2${n}.${n}/24" \
+	ifconfig_em1_ipv6="inet6 2001:db8:2${n}::${n} prefixlen 64" \
+	defaultrouter=10.0.2${n}.2 \
+	ipv6_defaultrouter=2001:db8:2${n}::2 \
+	cloned_interfaces=lo1 \
+	ifconfig_lo1="inet 192.0.2.53/32" \
+	ifconfig_lo1_ipv6="inet6 2001:db8:53::53 prefixlen 128" \
+	dnsmasq_enable=YES \
+	exabgp_enable=YES
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# The TXT record tells the client which site answered.
+cat > /usr/local/etc/dnsmasq.conf <<EOF
+no-resolv
+no-hosts
+bind-interfaces
+listen-address=127.0.0.1,192.0.2.53,2001:db8:53::53
+txt-record=site.anycast.lab,"site-${site}"
+address=/www.anycast.lab/192.0.2.80
+EOF
+# exabgp-healthcheck sets up missing addresses with Linux "ip": lo1 already
+# carries them, hence --no-ip-setup. It announces both addresses to every
+# neighbor; each session only carries its own address family.
+cat > /usr/local/etc/exabgp/exabgp.conf <<EOF
+process anycast-dns {
+	run /usr/local/bin/exabgp-healthcheck --name anycast-dns --no-ip-setup --ip 192.0.2.53/32 --ip 2001:db8:53::53/128 --withdraw-on-down --up-metric ${med} --interval 1 --rise 2 --fall 2 --timeout 1 --cmd "host -W 1 -t TXT site.anycast.lab 127.0.0.1";
+	encoder text;
+}
+neighbor 10.0.2${n}.2 {
+	router-id 10.0.0.${n};
+	local-address 10.0.2${n}.${n};
+	local-as 65053;
+	peer-as 65000;
+	family {
+		ipv4 unicast;
+	}
+	api {
+		processes [ anycast-dns ];
+	}
+}
+neighbor 2001:db8:2${n}::2 {
+	router-id 10.0.0.${n};
+	local-address 2001:db8:2${n}::${n};
+	local-as 65053;
+	peer-as 65000;
+	family {
+		ipv6 unicast;
+	}
+	api {
+		processes [ anycast-dns ];
+	}
+}
+EOF
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service dnsmasq start
+# The python daemon may keep the caller's output open (cloud-init).
+service exabgp start > /dev/null 2>&1
+echo "site ${site} configured"
+}
+
+anycast_vm3 () {
+anycast_site A 3 100
+}
+
+anycast_vm4 () {
+anycast_site B 4 200
+}
+
+### Branch office lab ###
+# VM1 (PC) --- 10.0.12.0/24 --- VM2 (branch router)
+# VM2 --- 10.0.23.0/24 --- VM3 (ISP-A) --- 10.0.35.0/24 --- VM5 (HQ router)
+# VM2 --- 10.0.24.0/24 --- VM4 (ISP-B) --- 10.0.45.0/24 --- VM5
+# The branch reaches HQ over two WireGuard tunnels, one per ISP: wg0
+# (10.9.1.0/24) over ISP-A and wg1 (10.9.2.0/24) over ISP-B. OSPF and
+# OSPFv3 run over both tunnels with the same cost, so FRR installs ECMP
+# routes, and BFD drops a tunnel's adjacency within a second when its ISP
+# fails. The ISPs only carry IPv4: IPv6 travels inside the tunnels.
+# if_wg gets no IPv6 link-local address by default, and OSPFv3 needs one:
+# hence auto_linklocal.
+# WireGuard decrypted packets and vtnet packets have no flow hash, so
+# net.route.hash_forward=1 is needed for ECMP to spread the flows.
+# Lab keys, never reuse them.
+WG_BRANCH_PRIV="wKzufFch9l+SpPS417DGvSgUbhII6wcTB3ul/tjP7XQ="
+WG_BRANCH_PUB="2qxqCFgTol1zqt14XTppz83eG/aLbF0O+kM1PwCkWwk="
+WG_HQ_PRIV="GHMb2PUmcrykraEdpeMPAoZMGqxyipzKCBEUue/Xp3U="
+WG_HQ_PUB="46I9Wa1Neq3NxsMnQh+1sKjrh0np8EdLhrCoFk78pSg="
+
+branch_vm1 () {
+sysrc hostname=pc \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em0="inet 10.0.12.1/24" \
+	ifconfig_em0_ipv6="inet6 2001:db8:12::1 prefixlen 64" \
+	defaultrouter=10.0.12.2 \
+	ipv6_defaultrouter=2001:db8:12::2
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+echo "VM1 (pc) configured"
+}
+
+# Tunnels and routing shared by the branch (VM2) and HQ (VM5) routers.
+# $1: hostname, $2: VM number, $3: own private key, $4: peer public key,
+# $5: peer address over ISP-A, $6: over ISP-B, $7: LAN interface,
+# $8: LAN IPv4 prefix
+branch_tunnels () {
+local name=$1 n=$2 priv=$3 pub=$4 peerA=$5 peerB=$6 lan=$7 lan4=$8 t peer
+# The rc.d netif script sources /etc/start_if.<interface> before
+# configuring it: load the WireGuard keys and peer there.
+mkdir -p /usr/local/etc/wireguard
+for t in 0 1; do
+	[ $t = 0 ] && peer=${peerA} || peer=${peerB}
+	cat > /usr/local/etc/wireguard/wg$t.conf <<EOF
+[Interface]
+PrivateKey = ${priv}
+ListenPort = 5182$t
+
+[Peer]
+PublicKey = ${pub}
+Endpoint = ${peer}:5182$t
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 10
+EOF
+	chmod 600 /usr/local/etc/wireguard/wg$t.conf
+	echo "wg setconf wg$t /usr/local/etc/wireguard/wg$t.conf" > /etc/start_if.wg$t
+done
+# Without it, every flow takes the first ECMP nexthop.
+echo "net.route.hash_forward=1" >> /etc/sysctl.conf
+sysctl net.route.hash_forward=1
+# "frr_daemons" contains "em": set it after the em->vtnet rewrite.
+sysrc frr_enable=YES frr_daemons="mgmtd zebra staticd bfdd ospfd ospf6d"
+cat > /usr/local/etc/frr/frr.conf <<EOF
+frr defaults traditional
+hostname ${name}
+log syslog
+!
+interface wg0
+ ip ospf network point-to-point
+ ip ospf bfd
+ ipv6 ospf6 area 0.0.0.0
+ ipv6 ospf6 network point-to-point
+ ipv6 ospf6 bfd
+exit
+!
+interface wg1
+ ip ospf network point-to-point
+ ip ospf bfd
+ ipv6 ospf6 area 0.0.0.0
+ ipv6 ospf6 network point-to-point
+ ipv6 ospf6 bfd
+exit
+!
+interface ${lan}
+ ipv6 ospf6 area 0.0.0.0
+ ipv6 ospf6 passive
+exit
+!
+router ospf
+ ospf router-id 10.0.0.${n}
+ passive-interface ${lan}
+ network 10.9.0.0/16 area 0.0.0.0
+ network ${lan4} area 0.0.0.0
+exit
+!
+router ospf6
+ ospf6 router-id 10.0.0.${n}
+exit
+!
+EOF
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service frr start
+}
+
+branch_vm2 () {
+local lan=em0
+sysrc hostname=branch \
+	ifconfig_em0="inet 10.0.12.2/24" \
+	ifconfig_em0_ipv6="inet6 2001:db8:12::2 prefixlen 64" \
+	ifconfig_em1="inet 10.0.23.2/24" \
+	ifconfig_em2="inet 10.0.24.2/24" \
+	cloned_interfaces="wg0 wg1" \
+	ifconfig_wg0="inet 10.9.1.2/24" \
+	ifconfig_wg0_ipv6="inet6 2001:db8:91::2 prefixlen 64 auto_linklocal" \
+	ifconfig_wg1="inet 10.9.2.2/24" \
+	ifconfig_wg1_ipv6="inet6 2001:db8:92::2 prefixlen 64 auto_linklocal" \
+	static_routes="ispa ispb" \
+	route_ispa="-host 10.0.35.5 10.0.23.3" \
+	route_ispb="-host 10.0.45.5 10.0.24.4"
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf && lan=vtnet0
+branch_tunnels branch 2 ${WG_BRANCH_PRIV} ${WG_HQ_PUB} 10.0.35.5 10.0.45.5 \
+	${lan} 10.0.12.0/24
+echo "VM2 (branch) configured"
+}
+
+# ISP router: forwards between the branch and HQ, IPv4 only.
+# $1: site letter, $2: VM number
+branch_isp () {
+local site=$1 n=$2
+sysrc hostname=isp${site} \
+	gateway_enable=YES \
+	ipv6_gateway_enable=NO \
+	ifconfig_em1="inet 10.0.2${n}.${n}/24" \
+	ifconfig_em3="inet 10.0.${n}5.${n}/24"
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+echo "VM${n} (isp${site}) configured"
+}
+
+branch_vm3 () {
+branch_isp A 3
+}
+
+branch_vm4 () {
+branch_isp B 4
+}
+
+branch_vm5 () {
+sysrc hostname=hq \
+	ifconfig_em2="inet 10.0.35.5/24" \
+	ifconfig_em3="inet 10.0.45.5/24" \
+	cloned_interfaces="lo1 wg0 wg1" \
+	ifconfig_lo1="inet 10.0.5.5/32" \
+	ifconfig_lo1_ipv6="inet6 2001:db8:5::5 prefixlen 128" \
+	ifconfig_wg0="inet 10.9.1.5/24" \
+	ifconfig_wg0_ipv6="inet6 2001:db8:91::5 prefixlen 64 auto_linklocal" \
+	ifconfig_wg1="inet 10.9.2.5/24" \
+	ifconfig_wg1_ipv6="inet6 2001:db8:92::5 prefixlen 64 auto_linklocal" \
+	static_routes="ispa ispb" \
+	route_ispa="-host 10.0.23.2 10.0.35.3" \
+	route_ispb="-host 10.0.24.2 10.0.45.4"
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+branch_tunnels hq 5 ${WG_HQ_PRIV} ${WG_BRANCH_PUB} 10.0.23.2 10.0.24.2 \
+	lo1 10.0.5.5/32
+echo "VM5 (hq) configured"
+}
+
+### Remotely triggered blackhole (RTBH) lab ###
+# VM1 (internet) --- 10.0.12.0/24 --- VM2 (ISP, FRR, AS 64500)
+# VM2 --- 10.0.23.0/24, 10 Mbit/s --- VM3 (customer, FRR, AS 64501)
+# VM3 --- 203.0.113.0/24 --- VM4 (servers: victim .10, service .20)
+# A flood towards the victim fills the customer's 10 Mbit/s access link
+# (a dummynet pipe on the ISP), and every other service suffers. The
+# customer adds one static route tagged 666: FRR announces the victim's
+# /32 with the BLACKHOLE community (65535:666, RFC 7999), and the ISP sets
+# its next-hop to a discard address, dropping the flood before the link.
+
+rtbh_vm1 () {
+sysrc hostname=internet \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em0="inet 10.0.12.1/24" \
+	ifconfig_em0_ipv6="inet6 2001:db8:12::1 prefixlen 64" \
+	defaultrouter=10.0.12.2 \
+	ipv6_defaultrouter=2001:db8:12::2
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+echo "VM1 (internet) configured"
+}
+
+rtbh_vm2 () {
+local cif=em1
+sysrc hostname=isp \
+	ifconfig_em0="inet 10.0.12.2/24" \
+	ifconfig_em0_ipv6="inet6 2001:db8:12::2 prefixlen 64" \
+	ifconfig_em1="inet 10.0.23.2/24" \
+	ifconfig_em1_ipv6="inet6 2001:db8:23::2 prefixlen 64" \
+	firewall_enable=YES \
+	firewall_script="/etc/ipfw.rules"
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf && cif=vtnet1
+# The customer's access link: 10 Mbit/s towards the customer.
+cat > /etc/ipfw.rules <<EOF
+#!/bin/sh
+fwcmd="/sbin/ipfw"
+kldstat -q -m dummynet || kldload dummynet
+\${fwcmd} -f flush
+\${fwcmd} pipe 1 config bw 10Mbit/s
+\${fwcmd} add 1000 pipe 1 ip from any to any out xmit ${cif}
+\${fwcmd} add 65000 allow ip from any to any
+EOF
+# "frr_daemons" contains "em": set it after the em->vtnet rewrite.
+sysrc frr_enable=YES frr_daemons="mgmtd zebra staticd bgpd"
+# Customer routes tagged BLACKHOLE get a discard next-hop: 192.0.2.1 and
+# 100::1 (RFC 6666 discard prefix) are static blackhole routes. Only the
+# customer's own space is accepted, as the aggregate or, when blackholed,
+# down to a single address. bgpd lets zebra resolve a next-hop through
+# another route only for multihop peers: disable-connected-check lifts that
+# for the discard next-hop. prefer-global keeps the IPv6 one from being
+# replaced by the peer's link-local address.
+cat > /usr/local/etc/frr/frr.conf <<EOF
+frr defaults traditional
+hostname isp
+log syslog
+!
+ip route 192.0.2.1/32 blackhole
+ipv6 route 100::1/128 blackhole
+!
+ip prefix-list CUST4 seq 5 permit 203.0.113.0/24 le 32
+ip prefix-list CUST4-AGG seq 5 permit 203.0.113.0/24
+ipv6 prefix-list CUST6 seq 5 permit 2001:db8:113::/48 le 128
+ipv6 prefix-list CUST6-AGG seq 5 permit 2001:db8:113::/48
+bgp community-list standard BLACKHOLE seq 5 permit 65535:666
+!
+route-map CUST4-IN permit 10
+ match ip address prefix-list CUST4
+ match community BLACKHOLE
+ set ip next-hop 192.0.2.1
+ set community no-export additive
+exit
+route-map CUST4-IN permit 20
+ match ip address prefix-list CUST4-AGG
+exit
+!
+route-map CUST6-IN permit 10
+ match ipv6 address prefix-list CUST6
+ match community BLACKHOLE
+ set ipv6 next-hop global 100::1
+ set ipv6 next-hop prefer-global
+ set community no-export additive
+exit
+route-map CUST6-IN permit 20
+ match ipv6 address prefix-list CUST6-AGG
+exit
+!
+router bgp 64500
+ bgp router-id 10.0.0.2
+ no bgp ebgp-requires-policy
+ neighbor 10.0.23.3 remote-as 64501
+ neighbor 10.0.23.3 disable-connected-check
+ neighbor 2001:db8:23::3 remote-as 64501
+ neighbor 2001:db8:23::3 disable-connected-check
+ !
+ address-family ipv4 unicast
+  neighbor 10.0.23.3 route-map CUST4-IN in
+  no neighbor 2001:db8:23::3 activate
+ exit-address-family
+ !
+ address-family ipv6 unicast
+  neighbor 2001:db8:23::3 activate
+  neighbor 2001:db8:23::3 route-map CUST6-IN in
+ exit-address-family
+exit
+!
+EOF
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service ipfw start
+service frr start
+echo "VM2 (isp) configured"
+}
+
+rtbh_vm3 () {
+sysrc hostname=customer \
+	ifconfig_em1="inet 10.0.23.3/24" \
+	ifconfig_em1_ipv6="inet6 2001:db8:23::3 prefixlen 64" \
+	ifconfig_em2="inet 203.0.113.1/24" \
+	ifconfig_em2_ipv6="inet6 2001:db8:113::1 prefixlen 64" \
+	defaultrouter=10.0.23.2 \
+	ipv6_defaultrouter=2001:db8:23::2
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+sysrc frr_enable=YES frr_daemons="mgmtd zebra staticd bgpd"
+# A static route tagged 666 triggers the blackhole: it is redistributed
+# with the BLACKHOLE community (no NO_EXPORT here, it would keep the route
+# from the ISP: the ISP adds it). The untagged /48 discard route only gives
+# BGP the aggregate to announce.
+cat > /usr/local/etc/frr/frr.conf <<EOF
+frr defaults traditional
+hostname customer
+log syslog
+!
+ipv6 route 2001:db8:113::/48 blackhole
+!
+route-map RTBH permit 10
+ match tag 666
+ set community 65535:666
+exit
+!
+router bgp 64501
+ bgp router-id 10.0.0.3
+ no bgp ebgp-requires-policy
+ neighbor 10.0.23.2 remote-as 64500
+ neighbor 2001:db8:23::2 remote-as 64500
+ !
+ address-family ipv4 unicast
+  network 203.0.113.0/24
+  redistribute static route-map RTBH
+  no neighbor 2001:db8:23::2 activate
+ exit-address-family
+ !
+ address-family ipv6 unicast
+  network 2001:db8:113::/48
+  redistribute static route-map RTBH
+  neighbor 2001:db8:23::2 activate
+ exit-address-family
+exit
+!
+EOF
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service frr start
+echo "VM3 (customer) configured"
+}
+
+rtbh_vm4 () {
+sysrc hostname=servers \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em2="inet 203.0.113.10/24" \
+	ifconfig_em2_alias0="inet 203.0.113.20/32" \
+	ifconfig_em2_ipv6="inet6 2001:db8:113::10 prefixlen 64" \
+	ifconfig_em2_alias1="inet6 2001:db8:113::20 prefixlen 128" \
+	defaultrouter=203.0.113.1 \
+	ipv6_defaultrouter=2001:db8:113::1
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+# Lets the internet VM flood the victim with "iperf3 -u". Full path: the
+# first-boot PATH has no /usr/local/bin.
+/usr/local/bin/iperf3 -s -D
+echo "VM4 (servers) configured"
+}
+
+### IXP route server lab ###
+# Five VMs on one shared peering LAN, 10.0.0.0/24 and 2001:db8::/64 (the
+# launcher's LAN 1: em4). Two route servers, AS 64510, run different
+# daemons, as IXPs do: rs1 (VM1) BIRD and rs2 (VM2) FRR. Three members
+# (FRR) peer with both instead of with each other:
+#   as64501 (VM3) 198.51.100.0/24 2001:db8:a::/48
+#   as64502 (VM4) 203.0.113.0/24  2001:db8:b::/48, and a hijack the
+#                 route servers drop: 198.51.100.128/25 2001:db8:a:8000::/49
+#   as64503 (VM5) 192.0.2.0/24    2001:db8:c::/48, tagged 0:64502: not
+#                 announced to AS 64502
+# The route servers are transparent: they add no AS to the path and keep
+# the member's next-hop, so traffic flows member to member on the LAN.
+
+# Members: VM number, AS, IPv4 prefix, IPv6 prefix
+IXP_MEMBERS="3 64501 198.51.100.0/24 2001:db8:a::/48
+4 64502 203.0.113.0/24 2001:db8:b::/48
+5 64503 192.0.2.0/24 2001:db8:c::/48"
+
+ixp_vm1 () {
+sysrc hostname=rs1 \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em4="inet 10.0.0.1/24" \
+	ifconfig_em4_ipv6="inet6 2001:db8::1 prefixlen 64" \
+	bird_enable=YES
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# No kernel protocol: a route server forwards nothing. Members accepted
+# only with their registered prefixes (the IRR data an IXP builds its
+# filters from), their own AS first in the path and their own next-hop;
+# "import keep filtered" lets "birdc show route filtered" list the rest.
+cat > /usr/local/etc/bird.conf <<EOF
+log syslog all;
+router id 10.0.0.1;
+define RS_AS = 64510;
+
+protocol device {
+}
+
+# Action communities set by members: (0, peer AS) "do not announce to this
+# peer", (0, RS_AS) "do not announce to anyone".
+function rs_export(int peer_as) -> bool {
+	if (0, peer_as) ~ bgp_community then return false;
+	if (0, RS_AS) ~ bgp_community then return false;
+	return true;
+}
+
+template bgp rs_member {
+	local as RS_AS;
+	rs client;
+}
+EOF
+echo "${IXP_MEMBERS}" | while read -r vm as pfx4 pfx6; do
+	for af in 4 6; do
+		if [ ${af} = 4 ]; then
+			nbr=10.0.0.${vm}; pfx=${pfx4}
+		else
+			nbr=2001:db8::${vm}; pfx=${pfx6}
+		fi
+		cat >> /usr/local/etc/bird.conf <<EOF
+
+protocol bgp as${as}_v${af} from rs_member {
+	neighbor ${nbr} as ${as};
+	ipv${af} {
+		import keep filtered on;
+		import filter {
+			if ! (net ~ [ ${pfx} ]) then reject;
+			if bgp_path.first != ${as} then reject;
+			if bgp_next_hop != ${nbr} then reject;
+			accept;
+		};
+		export where rs_export(${as});
+	};
+}
+EOF
+	done
+done
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service bird start
+echo "VM1 (rs1) configured"
+}
+
+ixp_vm2 () {
+local conf=/usr/local/etc/frr/frr.conf
+sysrc hostname=rs2 \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em4="inet 10.0.0.2/24" \
+	ifconfig_em4_ipv6="inet6 2001:db8::2 prefixlen 64"
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+sysrc frr_enable=YES frr_daemons="mgmtd zebra bgpd"
+# Same policy as rs1. route-server-client keeps the AS path and next-hop
+# as received; soft-reconfiguration keeps the rejected routes for "show bgp
+# neighbors ... filtered-routes". The routes reach zebra but forward nothing: every next-hop
+# is a member on the LAN.
+cat > ${conf} <<EOF
+frr defaults traditional
+hostname rs2
+log syslog
+!
+bgp community-list standard NOT-TO-ANY seq 5 permit 0:64510
+EOF
+echo "${IXP_MEMBERS}" | while read -r vm as pfx4 pfx6; do
+	cat >> ${conf} <<EOF
+!
+ip prefix-list AS${as}-4 seq 5 permit ${pfx4}
+ipv6 prefix-list AS${as}-6 seq 5 permit ${pfx6}
+bgp as-path access-list AS${as} seq 5 permit ^${as}(_|$)
+bgp community-list standard NOT-TO-${as} seq 5 permit 0:${as}
+route-map AS${as}-IN4 permit 10
+ match ip address prefix-list AS${as}-4
+ match ip next-hop address 10.0.0.${vm}
+ match as-path AS${as}
+exit
+route-map AS${as}-IN6 permit 10
+ match ipv6 address prefix-list AS${as}-6
+ match ipv6 next-hop address 2001:db8::${vm}
+ match as-path AS${as}
+exit
+route-map AS${as}-OUT deny 10
+ match community NOT-TO-${as}
+exit
+route-map AS${as}-OUT deny 20
+ match community NOT-TO-ANY
+exit
+route-map AS${as}-OUT permit 100
+exit
+EOF
+done
+cat >> ${conf} <<EOF
+!
+router bgp 64510
+ bgp router-id 10.0.0.2
+EOF
+echo "${IXP_MEMBERS}" | while read -r vm as pfx4 pfx6; do
+	echo " neighbor 10.0.0.${vm} remote-as ${as}" >> ${conf}
+	echo " neighbor 2001:db8::${vm} remote-as ${as}" >> ${conf}
+done
+for af in 4 6; do
+	if [ ${af} = 4 ]; then
+		echo " address-family ipv4 unicast" >> ${conf}
+	else
+		echo " address-family ipv6 unicast" >> ${conf}
+	fi
+	echo "${IXP_MEMBERS}" | while read -r vm as pfx4 pfx6; do
+		if [ ${af} = 4 ]; then
+			nbr=10.0.0.${vm}
+			echo "  no neighbor 2001:db8::${vm} activate" >> ${conf}
+		else
+			nbr=2001:db8::${vm}
+			echo "  neighbor ${nbr} activate" >> ${conf}
+		fi
+		cat >> ${conf} <<EOF
+  neighbor ${nbr} route-server-client
+  neighbor ${nbr} soft-reconfiguration inbound
+  neighbor ${nbr} route-map AS${as}-IN${af} in
+  neighbor ${nbr} route-map AS${as}-OUT out
+EOF
+	done
+	echo " exit-address-family" >> ${conf}
+done
+echo "exit" >> ${conf}
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service frr start
+echo "VM2 (rs2) configured"
+}
+
+# A member: peers with both route servers, announces its aggregate (a
+# discard route gives BGP something to announce) and numbers lo1 from it.
+# $1: VM number, $2: AS, $3: IPv4 prefix, $4: IPv6 prefix. Optional
+# frr.conf lines: $5 global, $6 and $7 in the IPv4 and IPv6 address
+# families.
+ixp_member () {
+local vm=$1 as=$2 pfx4=$3 pfx6=$4
+sysrc hostname=as${as} \
+	ifconfig_em4="inet 10.0.0.${vm}/24" \
+	ifconfig_em4_ipv6="inet6 2001:db8::${vm} prefixlen 64" \
+	cloned_interfaces="lo1" \
+	ifconfig_lo1="inet ${pfx4%.0/24}.1/32" \
+	ifconfig_lo1_ipv6="inet6 ${pfx6%/48}1 prefixlen 128"
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+sysrc frr_enable=YES frr_daemons="mgmtd zebra staticd bgpd"
+# The route servers do not put their AS first in the path, which FRR
+# enforces by default.
+cat > /usr/local/etc/frr/frr.conf <<EOF
+frr defaults traditional
+hostname as${as}
+log syslog
+!
+ip route ${pfx4} blackhole
+ipv6 route ${pfx6} blackhole
+${5:-!}
+router bgp ${as}
+ bgp router-id 10.0.0.${vm}
+ no bgp ebgp-requires-policy
+ neighbor RS4 peer-group
+ neighbor RS4 remote-as 64510
+ no neighbor RS4 enforce-first-as
+ neighbor RS6 peer-group
+ neighbor RS6 remote-as 64510
+ no neighbor RS6 enforce-first-as
+ neighbor 10.0.0.1 peer-group RS4
+ neighbor 10.0.0.2 peer-group RS4
+ neighbor 2001:db8::1 peer-group RS6
+ neighbor 2001:db8::2 peer-group RS6
+ !
+ address-family ipv4 unicast
+  network ${pfx4}${6:-}
+  no neighbor RS6 activate
+ exit-address-family
+ !
+ address-family ipv6 unicast
+  network ${pfx6}${7:-}
+  neighbor RS6 activate
+ exit-address-family
+exit
+!
+EOF
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service frr start
+echo "VM${vm} (as${as}) configured"
+}
+
+ixp_vm3 () {
+ixp_member 3 64501 198.51.100.0/24 2001:db8:a::/48
+}
+
+# Also announces more specifics of AS 64501's prefixes, as a misconfigured
+# or malicious member would: without the route servers' filters, the other
+# members would send AS 64501's traffic into AS 64502's discard routes.
+ixp_vm4 () {
+ixp_member 4 64502 203.0.113.0/24 2001:db8:b::/48 \
+	"ip route 198.51.100.128/25 blackhole
+ipv6 route 2001:db8:a:8000::/49 blackhole
+!" "
+  network 198.51.100.128/25" "
+  network 2001:db8:a:8000::/49"
+}
+
+# Tags its routes 0:64502: the route servers do not announce them to
+# AS 64502.
+ixp_vm5 () {
+ixp_member 5 64503 192.0.2.0/24 2001:db8:c::/48 \
+	"route-map NOT-TO-64502 permit 10
+ set community 0:64502
+exit
+!" " route-map NOT-TO-64502" " route-map NOT-TO-64502"
+}
+
+### Per-customer traffic accounting lab ###
+# VM1 (internet) --- 10.0.12.0/24 --- VM2 (router)
+# VM2 --- 198.51.100.0/24 --- VM3 (customer-a)
+# VM2 --- 203.0.113.0/24 --- VM4 (customer-b)
+# VM2 --- 10.0.25.0/24 --- VM5 (collector)
+# The router exports NetFlow v9 (ng_netflow, fed by ipfw) to the
+# collector, where nfacctd (pmacct) tags each flow with the customer and
+# the direction and totals bytes and packets per tag: a live table
+# ("pmacct -s") and a CSV file per minute for billing.
+
+accounting_vm1 () {
+sysrc hostname=internet \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em0="inet 10.0.12.1/24" \
+	ifconfig_em0_ipv6="inet6 2001:db8:12::1 prefixlen 64" \
+	defaultrouter=10.0.12.2 \
+	ipv6_defaultrouter=2001:db8:12::2
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+# Full path: the first-boot PATH has no /usr/local/bin.
+/usr/local/bin/iperf3 -s -D
+echo "VM1 (internet) configured"
+}
+
+accounting_vm2 () {
+sysrc hostname=router \
+	ifconfig_em0="inet 10.0.12.2/24" \
+	ifconfig_em0_ipv6="inet6 2001:db8:12::2 prefixlen 64" \
+	ifconfig_em1="inet 198.51.100.1/24" \
+	ifconfig_em1_ipv6="inet6 2001:db8:a::1 prefixlen 64" \
+	ifconfig_em2="inet 203.0.113.1/24" \
+	ifconfig_em2_ipv6="inet6 2001:db8:b::1 prefixlen 64" \
+	ifconfig_em3="inet 10.0.25.2/24" \
+	firewall_enable=YES \
+	firewall_script="/etc/ipfw.rules" \
+	ipfw_netflow_enable=YES \
+	ipfw_netflow_ip=10.0.25.5 \
+	ipfw_netflow_port=2055 \
+	ipfw_netflow_version=9
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# ipfw_netflow tees every packet to ng_netflow at rule 1000. A forwarded
+# packet crosses ipfw twice, in and out: skip the tee on the way out, or
+# every byte would be accounted twice.
+cat > /etc/ipfw.rules <<'EOF'
+#!/bin/sh
+fwcmd="/sbin/ipfw"
+${fwcmd} -f flush
+${fwcmd} add 900 skipto 1100 ip from any to any out
+${fwcmd} add 65000 allow ip from any to any
+EOF
+# Tune ng_netflow at every boot, once ipfw_netflow has created it:
+# - export a flow 5s after its last packet, and a long one every 60s
+#   (defaults: 15s and 1800s);
+# - send the v9 template with the first export, not after 600s of uptime
+#   (see full_vm4).
+cat > /usr/local/etc/rc.d/netflow_tune <<'EOF'
+#!/bin/sh
+# PROVIDE: netflow_tune
+# REQUIRE: ipfw_netflow
+
+. /etc/rc.subr
+
+name="netflow_tune"
+rcvar="${name}_enable"
+start_cmd="${name}_start"
+stop_cmd=":"
+
+netflow_tune_start()
+{
+	ngctl msg netflow: settimeouts '{ inactive=5 active=60 }'
+	ngctl msg netflow: settemplate '{ time=60 packets=20 }'
+}
+
+load_rc_config $name
+run_rc_command "$1"
+EOF
+chmod 555 /usr/local/etc/rc.d/netflow_tune
+sysrc netflow_tune_enable=YES
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service ipfw start
+service ipfw_netflow start
+service netflow_tune start
+echo "VM2 (router) configured"
+}
+
+# $1: VM, $2: hostname, $3: IPv4 /24 prefix without its last byte,
+# $4: IPv6 /64 prefix (ending in "::")
+accounting_customer () {
+sysrc hostname=$2 \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em1="inet $3.10/24" \
+	ifconfig_em1_ipv6="inet6 ${4}10 prefixlen 64" \
+	defaultrouter=$3.1 \
+	ipv6_defaultrouter=${4}1
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+echo "VM$1 ($2) configured"
+}
+
+accounting_vm3 () {
+accounting_customer 3 customer-a 198.51.100 2001:db8:a::
+}
+
+accounting_vm4 () {
+accounting_customer 4 customer-b 203.0.113 2001:db8:b::
+}
+
+accounting_vm5 () {
+sysrc hostname=collector \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em1="inet 10.0.25.5/24" \
+	nfacctd_enable=YES
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# Each customer's address space, IPv4 and IPv6: traffic to it is "in",
+# traffic from it "out". The first matching line wins. Tag: customer
+# number x 100, plus 1 for in, 2 for out (the memory plugin cannot
+# aggregate on text labels).
+cat > /usr/local/etc/customers.map <<EOF
+set_tag=101 dst_net=198.51.100.0/24
+set_tag=101 dst_net=2001:db8:a::/48
+set_tag=102 src_net=198.51.100.0/24
+set_tag=102 src_net=2001:db8:a::/48
+set_tag=201 dst_net=203.0.113.0/24
+set_tag=201 dst_net=2001:db8:b::/48
+set_tag=202 src_net=203.0.113.0/24
+set_tag=202 src_net=2001:db8:b::/48
+EOF
+# nfacctd_time_new: time-bins by arrival at the collector. With the
+# exporter's flow timestamps, the flows of a bulk transfer never reached a
+# CSV file in this lab.
+cat > /usr/local/etc/nfacctd.conf <<EOF
+daemonize: true
+syslog: daemon
+nfacctd_time_new: true
+nfacctd_ip: 10.0.25.5
+nfacctd_port: 2055
+pre_tag_map: /usr/local/etc/customers.map
+plugins: memory[live], print[billing]
+aggregate[live]: tag
+aggregate[billing]: tag
+imt_path[live]: /tmp/accounting.pipe
+print_output[billing]: csv
+print_output_file[billing]: /var/log/accounting-%Y%m%d-%H%M.csv
+print_refresh_time[billing]: 60
+print_history[billing]: 1m
+print_history_roundoff[billing]: m
+print_output_file_append[billing]: true
+EOF
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service nfacctd start
+echo "VM5 (collector) configured"
+}
+
+### IPv6-only access with NAT64 and 464XLAT lab ###
+# VM1 (server) --- 203.0.113.0/24 --- VM2 (nat64)
+# VM2 --- 2001:db8:23::/64, IPv6 only --- VM3 (cpe)
+# VM3 --- 192.168.1.0/24, 2001:db8:3::/64 --- VM4 (client)
+# The ISP access network carries IPv6 only. VM2, the ISP's NAT64 (PLAT),
+# translates IPv6 to the IPv4 internet with ipfw nat64lsn and answers DNS64
+# queries. VM3, the subscriber CPE, runs a CLAT (ipfw nat64clat) so its
+# IPv4 LAN still reaches IPv4 servers over the IPv6-only access (464XLAT).
+# NAT64 prefix: 2001:db8:64::/96. The well-known 64:ff9b::/96 refuses to
+# translate to private and documentation IPv4 addresses, such as this
+# lab's server.
+
+ipv6only_vm1 () {
+sysrc hostname=server \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em0="inet 203.0.113.10/24" \
+	defaultrouter=203.0.113.1
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+# Full path: the first-boot PATH has no /usr/local/bin.
+/usr/local/bin/iperf3 -s -D
+echo "VM1 (server) configured"
+}
+
+ipv6only_vm2 () {
+sysrc hostname=nat64 \
+	ifconfig_em0="inet 203.0.113.1/24" \
+	ifconfig_em1_ipv6="inet6 2001:db8:23::1 prefixlen 64" \
+	ipv6_static_routes="cpe" \
+	ipv6_route_cpe="2001:db8:3:: -prefixlen 48 2001:db8:23::3" \
+	firewall_enable=YES \
+	firewall_nat64_enable=YES \
+	firewall_script="/etc/ipfw.rules" \
+	dnsmasq_enable=YES
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# Stateful NAT64: IPv6 clients share the 198.51.100.0/28 pool. Return
+# traffic to the pool needs no route here: ipfw consumes it on input.
+cat > /etc/ipfw.rules <<'EOF'
+#!/bin/sh
+fwcmd="/sbin/ipfw"
+${fwcmd} -f flush
+${fwcmd} -q nat64lsn isp destroy 2>/dev/null
+${fwcmd} nat64lsn isp create prefix4 198.51.100.0/28 prefix6 2001:db8:64::/96
+${fwcmd} add 100 nat64lsn isp ip6 from any to 2001:db8:64::/96 in
+${fwcmd} add 200 nat64lsn isp ip4 from any to 198.51.100.0/28 in
+${fwcmd} add 65000 allow ip from any to any
+EOF
+# DNS64 for the subscribers. dnsmasq cannot synthesize AAAA records, so
+# the lab's only IPv4 server gets a static one in the NAT64 prefix
+# (203.0.113.10 = cb00:710a).
+cat > /usr/local/etc/dnsmasq.conf <<EOF
+no-resolv
+no-hosts
+bind-interfaces
+listen-address=::1,2001:db8:23::1
+host-record=server.example.net,203.0.113.10,2001:db8:64::cb00:710a
+EOF
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service ipfw start
+service dnsmasq start
+echo "VM2 (nat64) configured"
+}
+
+ipv6only_vm3 () {
+sysrc hostname=cpe \
+	ifconfig_em1_ipv6="inet6 2001:db8:23::3 prefixlen 64" \
+	ipv6_defaultrouter=2001:db8:23::1 \
+	ifconfig_em2="inet 192.168.1.1/24" \
+	ifconfig_em2_ipv6="inet6 2001:db8:3::1 prefixlen 64" \
+	firewall_enable=YES \
+	firewall_nat64_enable=YES \
+	firewall_script="/etc/ipfw.rules"
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# CLAT: the LAN's IPv4 packets leave as IPv6, source in the CLAT prefix
+# 2001:db8:3:464::/96 (part of the subscriber's 2001:db8:3::/48),
+# destination in the ISP's NAT64 prefix. The CPE has no IPv4 route
+# beyond its LAN: ipfw translates the packets before any route lookup.
+cat > /etc/ipfw.rules <<'EOF'
+#!/bin/sh
+fwcmd="/sbin/ipfw"
+${fwcmd} -f flush
+${fwcmd} -q nat64clat clat destroy 2>/dev/null
+${fwcmd} nat64clat clat create clat_prefix 2001:db8:3:464::/96 plat_prefix 2001:db8:64::/96
+${fwcmd} add 100 nat64clat clat ip4 from 192.168.1.0/24 to not 192.168.1.0/24 in
+${fwcmd} add 200 nat64clat clat ip6 from 2001:db8:64::/96 to 2001:db8:3:464::/96 in
+${fwcmd} add 65000 allow ip from any to any
+EOF
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service ipfw start
+echo "VM3 (cpe) configured"
+}
+
+ipv6only_vm4 () {
+sysrc hostname=client \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em2="inet 192.168.1.10/24" \
+	ifconfig_em2_ipv6="inet6 2001:db8:3::10 prefixlen 64" \
+	defaultrouter=192.168.1.1 \
+	ipv6_defaultrouter=2001:db8:3::1
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+echo "nameserver 2001:db8:23::1" > /etc/resolv.conf
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+echo "VM4 (client) configured"
+}
+
+### Broadband gateway (BNG) lab: PPPoE and DHCPv6 prefix delegation ###
+# VM1 (internet) --- 10.0.12.0/24, 2001:db8:12::/64 --- VM2 (bng)
+# VM2, VM3 (cpe1), VM4 (cpe2) --- shared LAN (-l 1): PPPoE sessions
+# VM3 --- 192.168.1.0/24, delegated /64 --- VM5 (host)
+# Each CPE dials PPPoE (mpd5) to the BNG, which gives it a fixed IPv4
+# address by login, and a fixed /56 by DHCPv6 prefix delegation (dhcp6s)
+# over the PPP session. The CPE puts a /64 of it on its LAN, announced
+# with rtadvd, and NATs its LAN's IPv4 behind its PPPoE address.
+
+# login password IPv4 /56 DUID: one line per subscriber. dhcp6s can only
+# delegate a prefix to a client it knows by DUID, so each CPE is set up
+# with its own DUID-LL (made-up MAC address 02:00:00:00:00:<VM>).
+BNG_SUBSCRIBERS="cpe1 cpe1-secret 198.51.100.11 2001:db8:100::/56 00:03:00:01:02:00:00:00:00:03
+cpe2 cpe2-secret 198.51.100.12 2001:db8:100:100::/56 00:03:00:01:02:00:00:00:00:04"
+
+bng_vm1 () {
+sysrc hostname=internet \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em0="inet 10.0.12.1/24" \
+	ifconfig_em0_ipv6="inet6 2001:db8:12::1 prefixlen 64" \
+	defaultrouter=10.0.12.2 \
+	ipv6_defaultrouter=2001:db8:12::2
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+# Full path: the first-boot PATH has no /usr/local/bin.
+/usr/local/bin/iperf3 -s -D
+echo "VM1 (internet) configured"
+}
+
+bng_vm2 () {
+local nic=em
+ifconfig -l | grep -q vtnet && nic=vtnet
+sysrc hostname=bng \
+	ifconfig_em0="inet 10.0.12.2/24" \
+	ifconfig_em0_ipv6="inet6 2001:db8:12::2 prefixlen 64" \
+	ifconfig_em4="up" \
+	mpd_enable=YES \
+	mpd_flags="-b"
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# One template: every PPPoE session on the access LAN gets its own
+# bundle and ngN interface. The BNG side of every session is 198.51.100.1;
+# mpd.secret gives each login its address.
+cat > /usr/local/etc/mpd5/mpd.conf <<EOF
+default:
+	load pppoe_server
+pppoe_server:
+	create bundle template B
+	set ipcp ranges 198.51.100.1/32 198.51.100.0/24
+	set bundle enable ipv6cp
+	set iface up-script /usr/local/etc/mpd5/if-up.sh
+	set iface down-script /usr/local/etc/mpd5/if-down.sh
+	create link template L pppoe
+	set link action bundle B
+	set link disable chap pap eap
+	set link enable chap
+	set link keep-alive 10 60
+	set link mtu 1492
+	set link max-children 100
+	set pppoe iface ${nic}4
+	set pppoe service "*"
+	set link enable incoming
+EOF
+echo "${BNG_SUBSCRIBERS}" | while read login secret ip4 pd duid; do
+	echo "${login} \"${secret}\" ${ip4}"
+done > /usr/local/etc/mpd5/mpd.secret
+chmod 600 /usr/local/etc/mpd5/mpd.secret
+echo "${BNG_SUBSCRIBERS}" | while read login secret ip4 pd duid; do
+	echo "${login} ${pd}"
+done > /usr/local/etc/mpd5/prefixes
+echo "${BNG_SUBSCRIBERS}" | while read login secret ip4 pd duid; do
+	echo "host ${login} { duid ${duid}; prefix ${pd} infinity; };"
+done > /usr/local/etc/dhcp6s.conf
+# When IPv6CP comes up: route the subscriber's /56 to its session, and
+# start a dhcp6s for it. dhcp6s serves a single interface, so each
+# session ngN gets its own, with its own pid file and control port.
+cat > /usr/local/etc/mpd5/if-up.sh <<'EOF'
+#!/bin/sh
+# mpd5 up-script: $1 interface, $2 protocol, $3 local, $4 remote, $5 login
+[ "$2" = "inet6" ] || exit 0
+pd=$(awk -v login="$5" '$1 == login { print $2 }' /usr/local/etc/mpd5/prefixes)
+[ -n "${pd}" ] || exit 0
+route -6 -q delete -net "${pd}"
+route -6 add -net "${pd}" -interface "$1"
+pidfile=/var/run/dhcp6s.$1.pid
+[ -f ${pidfile} ] && pkill -F ${pidfile}
+/usr/local/sbin/dhcp6s -c /usr/local/etc/dhcp6s.conf -P ${pidfile} \
+	-p $((5600 + ${1#ng})) "$1"
+exit 0
+EOF
+# mpd5 down-script: $1 interface, $2 protocol
+cat > /usr/local/etc/mpd5/if-down.sh <<'EOF'
+#!/bin/sh
+[ "$2" = "inet6" ] || exit 0
+pidfile=/var/run/dhcp6s.$1.pid
+[ -f ${pidfile} ] && pkill -F ${pidfile} && rm ${pidfile}
+exit 0
+EOF
+chmod +x /usr/local/etc/mpd5/if-up.sh /usr/local/etc/mpd5/if-down.sh
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service mpd5 start
+echo "VM2 (bng) configured"
+}
+
+# $1: VM, $2: hostname (the PPPoE login)
+bng_cpe () {
+local vm=$1 login=$2 nic=em secret duid oct b
+ifconfig -l | grep -q vtnet && nic=vtnet
+secret=$(echo "${BNG_SUBSCRIBERS}" | awk -v l=${login} '$1 == l { print $2 }')
+duid=$(echo "${BNG_SUBSCRIBERS}" | awk -v l=${login} '$1 == l { print $5 }')
+sysrc hostname=${login} \
+	ifconfig_em3="inet 192.168.1.1/24" \
+	ifconfig_em3_ipv6="inet6 auto_linklocal" \
+	ifconfig_em4="up" \
+	mpd_enable=YES \
+	mpd_flags="-b" \
+	pf_enable=YES \
+	rtadvd_enable=YES \
+	rtadvd_interfaces="em3"
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# A static bundle: the session is always ng0. The default routes point
+# to it: IPv4 by mpd5, IPv6 by the up-script.
+cat > /usr/local/etc/mpd5/mpd.conf <<EOF
+default:
+	load pppoe_client
+pppoe_client:
+	create bundle static B1
+	set iface route default
+	set ipcp ranges 0.0.0.0/0 0.0.0.0/0
+	set bundle enable ipv6cp
+	set iface up-script /usr/local/etc/mpd5/if-up.sh
+	create link static L1 pppoe
+	set link action bundle B1
+	set auth authname ${login}
+	set auth password ${secret}
+	set link max-redial 0
+	set link mtu 1492
+	set link keep-alive 10 60
+	set pppoe iface ${nic}4
+	set pppoe service ""
+	open
+EOF
+# Ask for a prefix on the session, put its /64 number 1 on the LAN.
+cat > /usr/local/etc/dhcp6c.conf <<EOF
+interface ng0 {
+	send ia-pd 0;
+};
+id-assoc pd 0 {
+	prefix-interface ${nic}3 {
+		sla-id 1;
+		sla-len 8;
+	};
+};
+EOF
+# dhcp6c keeps its DUID in /var/db/dhcp6c_duid, on a tmpfs here: the
+# up-script writes the provisioned one (16-bit length in host byte order,
+# then the DUID, 10 bytes) before each start.
+oct=""
+for b in $(echo ${duid} | tr : ' '); do
+	oct="${oct}$(printf '\\%03o' 0x${b})"
+done
+cat > /usr/local/etc/mpd5/if-up.sh <<EOF
+#!/bin/sh
+# mpd5 up-script: \$1 interface, \$2 protocol, \$3 local, \$4 remote
+[ "\$2" = "inet6" ] || exit 0
+route -6 -q delete default
+route -6 add default -interface "\$1"
+printf '\\012\\000${oct}' > /var/db/dhcp6c_duid
+pid=\$(pgrep -x dhcp6c) && kill \${pid} && pwait \${pid}
+/usr/local/sbin/dhcp6c -c /usr/local/etc/dhcp6c.conf "\$1"
+exit 0
+EOF
+chmod +x /usr/local/etc/mpd5/if-up.sh
+cat > /etc/pf.conf <<EOF
+nat on ng0 inet from 192.168.1.0/24 to any -> (ng0)
+EOF
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service pf start
+service rtadvd start
+service mpd5 start
+echo "VM${vm} (${login}) configured"
+}
+
+bng_vm3 () {
+bng_cpe 3 cpe1
+}
+
+bng_vm4 () {
+bng_cpe 4 cpe2
+}
+
+bng_vm5 () {
+local nic=em
+ifconfig -l | grep -q vtnet && nic=vtnet
+sysrc hostname=host \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em2="inet 192.168.1.10/24" \
+	ifconfig_em2_ipv6="inet6 accept_rtadv" \
+	ifconfig_em4="up" \
+	defaultrouter=192.168.1.1 \
+	rtsold_enable=YES
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# Not started at boot: an intruder on the access LAN, with cpe1's login
+# and a wrong password ("mpd5 -b intruder").
+cat > /usr/local/etc/mpd5/mpd.conf <<EOF
+intruder:
+	create bundle static B1
+	set ipcp ranges 0.0.0.0/0 0.0.0.0/0
+	create link static L1 pppoe
+	set link action bundle B1
+	set auth authname cpe1
+	set auth password wrong-secret
+	set pppoe iface ${nic}4
+	set pppoe service ""
+	open
+EOF
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service rtsold start
+echo "VM5 (host) configured"
+}
+
+### RPKI route origin validation lab ###
+# VM1 (transit-a, AS 64501) --- 10.0.12.0/24 --- VM2 (edge-frr, AS 64500)
+# VM1 --- 10.0.13.0/24 --- VM3 (edge-bird, AS 64500)
+# VM5 (transit-b, AS 64502) --- 10.0.25.0/24 --- VM2
+# VM5 --- 10.0.35.0/24 --- VM3
+# VM4 (rtr-cache) --- 10.0.24.0/24 --- VM2, and --- 10.0.34.0/24 --- VM3
+# Each link also has an IPv6 twin, 2001:db8:12::/64 etc., except the
+# cache's. transit-a (ExaBGP) announces the legitimate routes and answers
+# on their .10 addresses. transit-b (ExaBGP) announces hijacks: more
+# specifics of them, which it blackholes. Both edges fetch the ROAs from
+# rtr-cache over the RTR protocol and drop the RPKI-invalid routes, FRR
+# with its rpki module and BIRD with its rpki protocol. 203.0.113.0/24 and
+# 2001:db8:3::/48 have no ROA at first: their hijacks are not found, so
+# accepted, until the ROAs are added at runtime.
+
+# Announced routes: VM, prefix, origin AS
+RPKI_ROUTES="1 192.0.2.0/24 64511
+1 198.51.100.0/24 64512
+1 203.0.113.0/24 64513
+1 2001:db8:1::/48 64511
+1 2001:db8:3::/48 64513
+5 192.0.2.0/25 64511
+5 198.51.100.0/25 64666
+5 203.0.113.0/25 64666
+5 2001:db8:1::/49 64666
+5 2001:db8:3::/49 64666"
+
+# A transit: an ExaBGP session per edge and address family.
+# $1: VM number, $2: AS, $3: hostname, $4 and $5: interfaces to VM2 and VM3,
+# then optional extra sysrc arguments.
+rpki_transit () {
+local vm=$1 as=$2 name=$3 if2=$4 if3=$5 conf=/usr/local/etc/exabgp/exabgp.conf
+local edge net af nbr own routes
+shift 5
+sysrc hostname=${name} \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_${if2}="inet 10.0.$(rpki_net ${vm} 2).${vm}/24" \
+	ifconfig_${if2}_ipv6="inet6 2001:db8:$(rpki_net ${vm} 2)::${vm} prefixlen 64" \
+	ifconfig_${if3}="inet 10.0.$(rpki_net ${vm} 3).${vm}/24" \
+	ifconfig_${if3}_ipv6="inet6 2001:db8:$(rpki_net ${vm} 3)::${vm} prefixlen 64" \
+	exabgp_enable=YES "$@"
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+: > ${conf}
+for edge in 2 3; do
+	net=$(rpki_net ${vm} ${edge})
+	for af in 4 6; do
+		if [ ${af} = 4 ]; then
+			nbr=10.0.${net}.${edge}; own=10.0.${net}.${vm}
+			routes=$(echo "${RPKI_ROUTES}" | awk -v vm=${vm} '$1 == vm && $2 !~ /:/')
+		else
+			nbr=2001:db8:${net}::${edge}; own=2001:db8:${net}::${vm}
+			routes=$(echo "${RPKI_ROUTES}" | awk -v vm=${vm} '$1 == vm && $2 ~ /:/')
+		fi
+		cat >> ${conf} <<EOF
+neighbor ${nbr} {
+	router-id 10.0.0.${vm};
+	local-address ${own};
+	local-as ${as};
+	peer-as 64500;
+	family {
+		ipv${af} unicast;
+	}
+	static {
+EOF
+		echo "${routes}" | while read -r v pfx origin; do
+			echo "		route ${pfx} next-hop self as-path [ ${as} ${origin} ];" >> ${conf}
+		done
+		printf '\t}\n}\n' >> ${conf}
+	done
+done
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+# The python daemon may keep the caller's output open (cloud-init).
+service exabgp start > /dev/null 2>&1
+echo "VM${vm} (${name}) configured"
+}
+
+# Third octet of the link between two VMs: "25" for VM2 and VM5.
+rpki_net () {
+[ $1 -lt $2 ] && echo $1$2 || echo $2$1
+}
+
+rpki_vm1 () {
+rpki_transit 1 64501 transit-a em0 em1 \
+	cloned_interfaces=lo1 \
+	ifconfig_lo1="inet 192.0.2.10/32" \
+	ifconfig_lo1_alias0="inet 198.51.100.10/32" \
+	ifconfig_lo1_alias1="inet 203.0.113.10/32" \
+	ifconfig_lo1_ipv6="inet6 2001:db8:1::10 prefixlen 128" \
+	ifconfig_lo1_alias2="inet6 2001:db8:3::10 prefixlen 128"
+}
+
+rpki_vm2 () {
+sysrc hostname=edge-frr \
+	ifconfig_em0="inet 10.0.12.2/24" \
+	ifconfig_em0_ipv6="inet6 2001:db8:12::2 prefixlen 64" \
+	ifconfig_em2="inet 10.0.24.2/24" \
+	ifconfig_em3="inet 10.0.25.2/24" \
+	ifconfig_em3_ipv6="inet6 2001:db8:25::2 prefixlen 64" \
+	frr_enable=YES \
+	frr_daemons="mgmtd zebra bgpd" \
+	bgpd_flags="-A 127.0.0.1 -M rpki"
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# bgpd loads the rpki module (-M rpki), which fetches the ROAs from the
+# cache. Invalid routes are denied; soft-reconfiguration keeps every
+# received route, so a ROA change revalidates them without a BGP reset.
+cat > /usr/local/etc/frr/frr.conf <<EOF
+frr defaults traditional
+hostname edge-frr
+log syslog
+!
+rpki
+ rpki polling_period 60
+ rpki retry_interval 10
+ rpki cache tcp 10.0.24.4 323 preference 1
+exit
+!
+route-map TRANSIT-IN deny 10
+ match rpki invalid
+exit
+route-map TRANSIT-IN permit 20
+exit
+!
+router bgp 64500
+ bgp router-id 10.0.0.2
+ neighbor TRANSIT4 peer-group
+ neighbor TRANSIT6 peer-group
+ neighbor 10.0.12.1 remote-as 64501
+ neighbor 10.0.12.1 peer-group TRANSIT4
+ neighbor 10.0.25.5 remote-as 64502
+ neighbor 10.0.25.5 peer-group TRANSIT4
+ neighbor 2001:db8:12::1 remote-as 64501
+ neighbor 2001:db8:12::1 peer-group TRANSIT6
+ neighbor 2001:db8:25::5 remote-as 64502
+ neighbor 2001:db8:25::5 peer-group TRANSIT6
+ !
+ address-family ipv4 unicast
+  neighbor TRANSIT4 soft-reconfiguration inbound
+  neighbor TRANSIT4 route-map TRANSIT-IN in
+  no neighbor TRANSIT6 activate
+ exit-address-family
+ !
+ address-family ipv6 unicast
+  neighbor TRANSIT6 activate
+  neighbor TRANSIT6 soft-reconfiguration inbound
+  neighbor TRANSIT6 route-map TRANSIT-IN in
+ exit-address-family
+exit
+!
+EOF
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service frr start
+echo "VM2 (edge-frr) configured"
+}
+
+rpki_vm3 () {
+local conf=/usr/local/etc/bird.conf
+local nbr af addr
+sysrc hostname=edge-bird \
+	ifconfig_em0="inet 10.0.13.3/24" \
+	ifconfig_em0_ipv6="inet6 2001:db8:13::3 prefixlen 64" \
+	ifconfig_em2="inet 10.0.34.3/24" \
+	ifconfig_em3="inet 10.0.35.3/24" \
+	ifconfig_em3_ipv6="inet6 2001:db8:35::3 prefixlen 64" \
+	bird_enable=YES
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# The rpki protocol fills the r4 and r6 ROA tables from the cache. The
+# import table keeps every received route, so BIRD revalidates them when
+# the ROA tables change ("rpki reload", on by default); "import keep
+# filtered" lets "birdc show route filtered" list the invalid ones.
+cat > ${conf} <<EOF
+log syslog all;
+router id 10.0.0.3;
+
+protocol device {
+}
+
+protocol kernel {
+	ipv4 { export all; };
+}
+
+protocol kernel {
+	ipv6 { export all; };
+}
+
+roa4 table r4;
+roa6 table r6;
+
+protocol rpki rtr_cache {
+	roa4 { table r4; };
+	roa6 { table r6; };
+	remote 10.0.34.4 port 323;
+}
+
+filter rov4 {
+	if roa_check(r4) = ROA_INVALID then reject "RPKI invalid";
+	accept;
+}
+
+filter rov6 {
+	if roa_check(r6) = ROA_INVALID then reject "RPKI invalid";
+	accept;
+}
+EOF
+for nbr in "transit_a 64501 10.0.13.1 2001:db8:13::1" \
+    "transit_b 64502 10.0.35.5 2001:db8:35::5"; do
+	set -- ${nbr}
+	for af in 4 6; do
+		[ ${af} = 4 ] && addr=$3 || addr=$4
+		cat >> ${conf} <<EOF
+
+protocol bgp ${1}_v${af} {
+	local as 64500;
+	neighbor ${addr} as ${2};
+	ipv${af} {
+		import table on;
+		import keep filtered on;
+		import filter rov${af};
+		export none;
+	};
+}
+EOF
+	done
+done
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service bird start
+echo "VM3 (edge-bird) configured"
+}
+
+rpki_vm4 () {
+sysrc hostname=rtr-cache \
+	gateway_enable=NO \
+	ipv6_gateway_enable=NO \
+	ifconfig_em1="inet 10.0.24.4/24" \
+	ifconfig_em2="inet 10.0.34.4/24" \
+	rtrcache_enable=YES
+ifconfig -l | grep -q vtnet && sed -i "" 's/em/vtnet/g' /etc/rc.conf
+# rtrcache serves this file as is: a lab stand-in for a real validator.
+cat > /usr/local/etc/rtrcache.roas <<EOF
+# prefix max-length origin-AS
+192.0.2.0/24 24 64511
+198.51.100.0/24 24 64512
+2001:db8:1::/48 48 64511
+EOF
+/usr/local/sbin/config save
+service hostname restart
+service netif restart
+service routing restart
+service rtrcache start
+echo "VM4 (rtr-cache) configured"
+}
+
+# No address on its own: the traffic its hijacks attract is dropped.
+rpki_vm5 () {
+rpki_transit 5 64502 transit-b em1 em2
+}
+
+### Administration tools lab ###
+# A single VM, no network: tools/regression-test.sh drives config (save,
+# diff, rollback, lock), autosave, system (reboot, rollback) and upgrade
+# over the serial console, rebooting the VM several times. This function
+# only gives it a name and a saved starting point.
+admin () {
+sysrc hostname=admin
+# nuageinit's hostname (the cloud-init meta-data FQDN) would override
+# rc.conf, and the lab reboots
+rm -f /etc/rc.conf.d/hostname
+/usr/local/sbin/config save
+service hostname restart
+echo "admin configured"
 }
 
 ### Main
