@@ -55,9 +55,9 @@ All results are published under the BSD license in this repository.
 |---------|-------|------|
 | Routing daemons | FRR and BIRD 3 | BIRD 3 only (FRR removed) |
 | PQC algorithms | Native OpenSSL 3.5 (ML-KEM, ML-DSA, SLH-DSA) | Native OpenSSL 3.5 plus liboqs and oqs-provider, activated in `openssl.cnf` |
-| Focus | General-purpose router and lab platform | ISP edge routing, RPKI/ASPA and PQC measurement |
-| Metrics | None by default | prometheus-bird-exporter and node_exporter |
-| Tenant routing | Basic | Enhanced jail management (`tenant` script with test suite) |
+| Metrics | Not included in the image | prometheus-bird-exporter and node_exporter |
+
+PRTR follows BSDRP closely and contributes its improvements back upstream; the `tenant` script, for example, is shared by both projects. The work specific to PRTR is ISP edge routing, RPKI/ASPA validation and PQC measurement.
 
 ---
 
