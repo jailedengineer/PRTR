@@ -7,8 +7,10 @@
  |  __/|    /   | |  |    /
  | |   | |\ \   | |  | |\ \
  | |   | | | |  | |  | | | | NLINK
- |_|   |_| |_|  |_|  |_| |_| 2.1.3-dev
+ |_|   |_| |_|  |_|  |_| |_|
 ```
+
+Current version: see [`BSDRP/Files/etc/version`](BSDRP/Files/etc/version) and the [releases](https://github.com/jailedengineer/PRTR/releases).
 
 **PRTR** is an open-source FreeBSD-based router distribution for critical telecommunications infrastructure, forked from [BSDRP](https://github.com/ocochard/BSDRP) (BSD Router Project by Olivier Cochard-Labbé).
 
@@ -125,10 +127,10 @@ make help         # Show all targets
 
 ```sh
 # Copy upgrade image to router
-scp PRTR-2.1.3-dev-upgrade-amd64.img.xz root@router:/data/
+scp PRTR-2.4.1-dev-upgrade-amd64.img.xz root@router:/data/
 
 # On router — upgrade to inactive partition
-xzcat /data/PRTR-2.1.3-dev-upgrade-amd64.img.xz | upgrade
+xzcat /data/PRTR-2.4.1-dev-upgrade-amd64.img.xz | upgrade
 
 # Reboot into new version
 reboot
