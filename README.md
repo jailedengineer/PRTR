@@ -1,4 +1,4 @@
-# PRTR — PQC-Ready Telecommunications Router
+# PRTR: PQC-Ready Telecommunications Router
 
 ```
   ____  ____  _______ ____
@@ -16,20 +16,36 @@ Current version: see [`BSDRP/Files/etc/version`](BSDRP/Files/etc/version) and th
 
 *Open-source BGP routing platform with post-quantum cryptography for critical infrastructure.*
 
+PRTR is supported by the [FRIDA Program 2026](https://programafrida.net/pt-br/projetos/projetos-selecionados-2026) of [LACNIC](https://www.lacnic.net/), in the Internet Stability and Security category.
+
 ---
 
 ## Overview
 
-PRTR addresses a strategic gap in telecommunications infrastructure: major router vendors (Cisco, Huawei, Juniper) have no published PQC roadmap for carrier-grade equipment, while quantum computers capable of breaking classical BGP session cryptography are projected within 10–15 years.
+PRTR addresses a strategic gap in telecommunications infrastructure: major router vendors (Cisco, Huawei, Juniper) have no published PQC roadmap for carrier-grade equipment, while quantum computers capable of breaking today's public-key cryptography are projected within 10 to 15 years.
 
-PRTR provides a production-proven, auditable, nationally-managed firmware alternative based on FreeBSD and BIRD 3.x, with a complete NIST-standardized post-quantum cryptography stack.
+PRTR provides a production-proven, auditable, locally managed firmware alternative based on FreeBSD and BIRD 3.x, with a complete NIST-standardized post-quantum cryptography stack.
 
 ### Core capabilities
 
-- **BIRD 3.x** multithreading at full DFZ (Default-Free Zone) scale — ~3M routes
-- **Post-Quantum Cryptography** — OpenSSL 3.6.1 + liboqs + oqs-provider with NIST FIPS 203/204/205 algorithms (ML-KEM, ML-DSA, SLH-DSA)
-- **Remote upgrade** — NanoBSD dual-partition: no USB, no long maintenance window
-- **Tenant routing** — multiple isolated virtual routers on a single appliance via FreeBSD jails
+- **BIRD 3.x** multithreading at full DFZ (Default-Free Zone) scale, about 3M routes
+- **Post-Quantum Cryptography**: OpenSSL 3.5 LTS with native ML-KEM, ML-DSA and SLH-DSA (NIST FIPS 203/204/205), plus liboqs and oqs-provider activated by default for the algorithms not yet in OpenSSL
+- **Remote upgrade**: NanoBSD dual-partition, no USB, no long maintenance window
+- **Tenant routing**: multiple isolated virtual routers on a single appliance via FreeBSD jails
+- **Reproducible builds**: every image records its exact FreeBSD and ports commits in `/etc/version.build`
+
+---
+
+## FRIDA 2026 Project
+
+The FRIDA grant funds 12 months of open work on PRTR:
+
+- **RPKI Route Origin Validation** on the router (RPKI cache plus `roa_check` in BIRD 3)
+- **ASPA path validation**, following the RTR v2 and BIRD implementations as they mature
+- **Reproducible PQC cost measurements** across CPU generations, from low-end Atom to Xeon-D
+- **Open documentation** in Portuguese and Spanish for ISPs in the LACNIC region
+
+All results are published under the BSD license in this repository.
 
 ---
 
@@ -37,11 +53,11 @@ PRTR provides a production-proven, auditable, nationally-managed firmware altern
 
 | Feature | BSDRP | PRTR |
 |---------|-------|------|
-| Routing daemon | FRR / BIRD 2 | BIRD 3.x |
-| TLS stack | OpenSSL (default) | OpenSSL 3.6.1 (PQC-capable) |
-| PQC support | No | liboqs + oqs-provider (NIST FIPS 203/204/205) |
-| Metrics | — | prometheus-bird-exporter + node_exporter |
-| Tenant routing | Basic | Enhanced jail management (`tenant` script) |
+| Routing daemons | FRR and BIRD 3 | BIRD 3 only (FRR removed) |
+| PQC algorithms | Native OpenSSL 3.5 (ML-KEM, ML-DSA, SLH-DSA) | Native OpenSSL 3.5 plus liboqs and oqs-provider, activated in `openssl.cnf` |
+| Focus | General-purpose router and lab platform | ISP edge routing, RPKI/ASPA and PQC measurement |
+| Metrics | None by default | prometheus-bird-exporter and node_exporter |
+| Tenant routing | Basic | Enhanced jail management (`tenant` script with test suite) |
 
 ---
 
@@ -53,7 +69,7 @@ PRTR provides a production-proven, auditable, nationally-managed firmware altern
 | Dell VEP1485 | Intel Atom C3958 (Denverton) | Primary production router |
 | Dell R630 | Intel Xeon E5-2673 v3 | IPFW bandwidth shaping |
 | Lanner L800 | Intel Atom C2758 (Avoton) | Production router (legacy) |
-| Lanner L400 | — | Production router (legacy) |
+| Lanner L400 | (not recorded) | Production router (legacy) |
 | PC Engines APU | AMD GX-412TC | Edge deployments |
 
 ---
@@ -62,36 +78,39 @@ PRTR provides a production-proven, auditable, nationally-managed firmware altern
 
 BIRD 3.x with `threads 4` on VEP1485 (Denverton C3958):
 
-- **3M+ routes** from full DFZ (Default-Free Zone) table
-- **~60 BGP sessions** (IPv4 + IPv6) across multiple Brazilian Internet Exchanges
+- **3M+ routes** from the full DFZ (Default-Free Zone) table
+- **About 60 BGP sessions** (IPv4 and IPv6) across multiple Brazilian Internet Exchanges
 - `birdc show protocols` response: **3.39 seconds** under full load
-- OSPF `Full/DR` — no missed hellos
-- Memory: **~979MB** for full DFZ table
+- OSPF `Full/DR`, no missed hellos
+- Memory: **about 979 MB** for the full DFZ table
 
 ---
 
 ## PQC Stack
 
+PQC protects the control and management plane: SSH access, RPKI-RTR transport and TLS services.
+
 ```
-Application (iBGP sessions)
-    └── TLS 1.3 with hybrid groups (X25519MLKEM768)
-        └── oqs-provider 0.11.0
-            └── liboqs 0.15.0
-                ├── ML-KEM  (FIPS 203) — Key Encapsulation
-                ├── ML-DSA  (FIPS 204) — Digital Signature
-                └── SLH-DSA (FIPS 205) — Hash-based Signature
-            └── OpenSSL 3.6.1
-                └── FreeBSD 16.0-CURRENT (PRTR-AMD64 kernel)
+Control and management plane (SSH, RPKI-RTR, TLS)
+    ├── OpenSSH: hybrid ML-DSA-44 + Ed25519 host key, ML-KEM hybrid key exchange
+    └── OpenSSL 3.5 LTS (FreeBSD base)
+        ├── default provider (native)
+        │   ├── ML-KEM  (FIPS 203): key encapsulation, TLS 1.3 hybrid groups (X25519MLKEM768)
+        │   ├── ML-DSA  (FIPS 204): digital signature
+        │   └── SLH-DSA (FIPS 205): hash-based signature
+        └── oqs-provider + liboqs (ports)
+            └── additional and candidate algorithms from Open Quantum Safe
+    └── FreeBSD 16.0-CURRENT (PRTR-AMD64 kernel)
 ```
 
 ---
 
 ## Build Requirements
 
-- FreeBSD host (16.0-CURRENT recommended)
+- FreeBSD host (16.0-CURRENT recommended), with a kernel the same age as or newer than the build jail
 - `poudriere` installed
 - `git`, `xz` available
-- ~20GB free disk space
+- About 20 GB of free disk space
 
 ---
 
@@ -106,7 +125,7 @@ cd PRTR
 make release
 ```
 
-The first build takes 2–4 hours. Subsequent builds only rebuild changed packages.
+The first build takes 2 to 4 hours. Later builds only rebuild changed packages.
 
 ### Build targets
 
@@ -126,16 +145,20 @@ make help         # Show all targets
 ## Remote Upgrade (No USB)
 
 ```sh
-# Copy upgrade image to router
-scp PRTR-2.4.1-dev-upgrade-amd64.img.xz root@router:/data/
+# On the router: download the image and its checksum to /data
+# (or to a tmpfs if /data is small)
+cd /data
+fetch https://example.org/releases/PRTR-VERSION-upgrade-amd64.img.xz
+fetch https://example.org/releases/PRTR-VERSION-upgrade-amd64.img.xz.sha256
+shasum -a 256 -c PRTR-VERSION-upgrade-amd64.img.xz.sha256
 
-# On router — upgrade to inactive partition
-xzcat /data/PRTR-2.4.1-dev-upgrade-amd64.img.xz | upgrade
+# Write to the inactive partition
+xzcat PRTR-VERSION-upgrade-amd64.img.xz | upgrade
 
-# Reboot into new version
+# Reboot into the new version
 reboot
 
-# Rollback if needed
+# Roll back if needed
 system rollback
 ```
 
@@ -155,23 +178,26 @@ system rollback
 
 ## Key Packages
 
-| Port | Version | Purpose |
-|------|---------|---------|
-| `net/bird3` | 3.2.0 | BIRD routing daemon with multithreading + BMP |
-| `security/openssl36` | 3.6.1 | PQC-capable OpenSSL |
-| `security/liboqs` | 0.15.0 | Post-quantum algorithm library |
-| `security/openssl-oqsprovider` | 0.11.0 | OQS provider for OpenSSL 3.6 |
-| `net-mgmt/prometheus-bird-exporter` | 1.4.4 | Prometheus metrics for BIRD |
-| `sysutils/node_exporter` | 1.9.1 | Prometheus host metrics |
+Versions as of PRTR 2.4.1-dev. A running router shows its exact build in `/etc/version.build`.
+
+| Component | Version | Purpose |
+|-----------|---------|---------|
+| `net/bird3` | 3.4.1 | BIRD routing daemon with multithreading and BMP |
+| OpenSSL (FreeBSD base) | 3.5.10 LTS | TLS stack with native ML-KEM, ML-DSA and SLH-DSA |
+| `security/liboqs` | 0.16.0 | Post-quantum algorithm library |
+| `security/openssl-oqsprovider` | 0.12.0 | OQS provider for OpenSSL 3 |
+| `net-mgmt/prometheus-bird-exporter` | 1.7.1 | Prometheus metrics for BIRD |
+| `sysutils/node_exporter` | 1.11.0 | Prometheus host metrics |
 
 ---
 
 ## FreeBSD Source Base
 
-PRTR 2.1.x is built from:
+PRTR 2.4.x is built from:
 
-- **FreeBSD src**: commit `5b7aa6c7bc9` (16.0-CURRENT, March 2026)
-- **FreeBSD ports**: tracked in `Makefile.vars`
+- **FreeBSD src**: commit `a0acda9d27e` (16.0-CURRENT, December 2026)
+- **FreeBSD ports**: commit `b9095914ec4c`
+- Both pins live in `Makefile.vars`
 
 ```sh
 make upstream-sync
@@ -183,17 +209,17 @@ make release
 ## BIRD 3 Configuration Notes
 
 ```
-# bird.conf — top level (not inside options {})
+# bird.conf: top level (not inside options {})
 threads 4;    # Recommended for Denverton C3958
 
-# BGP TCP MD5 — BIRD3 assumes MD5 by default
+# BGP TCP MD5: BIRD 3 assumes MD5 by default
 password "secret";
 ```
 
-Function return types must be explicit in BIRD3:
+Function return types must be explicit in BIRD 3:
 
 ```
-# Correct BIRD3 syntax
+# Correct BIRD 3 syntax
 function net_martian() -> bool { ... }
 ```
 
@@ -205,36 +231,42 @@ Bugs found during PRTR development and contributed upstream:
 
 | Project | Contribution | Status |
 |---------|-------------|--------|
-| FreeBSD kernel | [D55607](https://reviews.freebsd.org/D55607) — hwpmc: fix amd_get_msr() RDPMC indexing | Committed |
-| FreeBSD kernel | [D56029](https://reviews.freebsd.org/D56029) — hwpmc: improve diagnostic messages | Committed |
-| FreeBSD kernel | [D56050](https://reviews.freebsd.org/D56050) — hwpmc.4: correct stale defaults | Committed |
-| BSDRP | [PR #54](https://github.com/ocochard/BSDRP/pull/54) — Remove retired le(4) driver | Merged |
-| BSDRP | [PR #55](https://github.com/ocochard/BSDRP/pull/55) — Fix DEBUG_PROPAGATE empty string | Merged |
+| FreeBSD kernel | [D55607](https://reviews.freebsd.org/D55607): hwpmc, fix amd_get_msr() RDPMC indexing | Committed (main, stable/15) |
+| FreeBSD kernel | [D56029](https://reviews.freebsd.org/D56029): hwpmc, improve diagnostic messages | Committed (main, stable/15) |
+| FreeBSD kernel | [D56050](https://reviews.freebsd.org/D56050): hwpmc.4, correct stale defaults | Committed (main, stable/15) |
+| FreeBSD kernel | [D59881](https://reviews.freebsd.org/D59881): hwpmc, fix leak of IBS per-CPU array on unload | Committed (main, stable/15) |
+| FreeBSD kernel | [D60083](https://reviews.freebsd.org/D60083): libalias, index fully specified inbound links by remote endpoint (1-2 ms to 2-4 µs per packet with about 170,000 links) | Committed (main, stable/15 for 15.2-RELEASE, stable/14) |
+| FreeBSD kernel | [D62776](https://reviews.freebsd.org/D62776): hwpmc, user callchain panic with fp == 0 | In review |
+| BSDRP | [PR #54](https://github.com/ocochard/BSDRP/pull/54): remove retired le(4) driver | Merged |
+| BSDRP | [PR #55](https://github.com/ocochard/BSDRP/pull/55): fix DEBUG_PROPAGATE empty string | Merged |
+| BSDRP | [PR #58](https://github.com/ocochard/BSDRP/pull/58): tenant improvements (6 commits) | Merged |
+| BSDRP | [fd789fe](https://github.com/ocochard/BSDRP/commit/fd789fe): config, fix setlock removing the holder's lock | Merged |
 
 ---
 
 ## Credits
 
-- **Olivier Cochard-Labbé** — [BSDRP](https://github.com/ocochard/BSDRP) founder and maintainer
-- **FreeBSD Project** — base operating system
-- **CZ.NIC** — [BIRD](https://bird.network.cz/) routing daemon
-- **Open Quantum Safe** — [liboqs](https://openquantumsafe.org/) and oqs-provider
+- **Olivier Cochard-Labbé**: [BSDRP](https://github.com/ocochard/BSDRP) founder and maintainer
+- **FreeBSD Project**: base operating system
+- **CZ.NIC**: [BIRD](https://bird.network.cz/) routing daemon
+- **Open Quantum Safe**: [liboqs](https://openquantumsafe.org/) and oqs-provider
+- **LACNIC**: [FRIDA Program](https://programafrida.net/) funding for PRTR in 2026
 
 ---
 
 ## License
 
-BSD 2-Clause License — see [LICENSE](LICENSE)
+BSD 2-Clause License, see [LICENSE](LICENSE)
 
-Copyright (c) 2009-2026, The BSDRP Development Team  
+Copyright (c) 2009-2026, The BSDRP Development Team
 PRTR modifications Copyright (c) 2026, Paulo Fragoso / NLINK ISP
 
 ---
 
 ## Author
 
-**Paulo Fragoso** — paulo@nlink.com.br  
-Co-Founder/Director of Engineering, NLINK ISP  
-Founder/CTO, GMNET Telecomunicações  
-Electronic Engineer & FreeBSD kernel contributor  
+**Paulo Fragoso**, paulo@nlink.com.br
+Co-Founder/Director of Engineering, NLINK ISP
+Founder/CTO, GMNET Telecomunicações
+Electronic Engineer & FreeBSD kernel contributor
 Recife, Brazil · [LinkedIn](https://linkedin.com/in/jailedengineer) · [Substack](https://jailedengineer.substack.com)
