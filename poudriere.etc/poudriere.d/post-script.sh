@@ -57,6 +57,22 @@ done
 # Disabled: Could generate multiple errors messages on screen
 # echo "-D" > ${WORLDDIR}/boot.config
 
+# OpenSSL: explicitly activate the default provider and load the OQS
+# provider (liboqs) for the post-quantum algorithms not built into base.
+# Activating any provider disables the implicit default, so both are needed.
+if ! grep -q '^oqsprovider = oqsprovider_sect$' ${WORLDDIR}/etc/ssl/openssl.cnf; then
+	sed -i '' -e '/^default = default_sect$/a\
+oqsprovider = oqsprovider_sect
+' -e 's/^# activate = 1$/activate = 1/' ${WORLDDIR}/etc/ssl/openssl.cnf
+	cat >> ${WORLDDIR}/etc/ssl/openssl.cnf <<EOF
+
+[oqsprovider_sect]
+activate = 1
+module = /usr/local/lib/ossl-modules/oqsprovider.so
+EOF
+fi
+grep -q '^activate = 1$' ${WORLDDIR}/etc/ssl/openssl.cnf || { echo "ERROR: openssl.cnf default provider not activated"; exit 1; }
+
 # SSH:
 # - Allow root (the only user by default)
 # - Disable reverse DNS
