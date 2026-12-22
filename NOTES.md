@@ -114,16 +114,15 @@ ifconfig_lagg0="ether 02:00:5e:00:53:10 up"
 
 ---
 
-## 4. Firewall de borda (`rc.ipfw_borda_simple`)
+## 4. Firewall de borda (ipfw)
 
-Repositório: `github.com/jailedengineer/firewall-freebsd`. Ruleset sem estado para roteadores
-de borda.
+Dicas para um ruleset ipfw sem estado em roteadores de borda.
 
-- **Tabelas de interface:** `IXFABRIC` lista todas as VLANs de IX (v4 e v6); `EGP` lista as
+- **Tabelas de interface:** uma tabela com todas as VLANs de IX (v4 e v6) e outra com as
   interfaces de upstream/downstream. Evitar tabela de prefixos para antispoof mantida à mão:
   replicada em vários roteadores, gera erros silenciosos quando um fica desatualizado.
 - **Filtro de MLD na saída:**
-  `deny ipv6-icmp ... icmp6types 130,131,132,143 out via table(IXFABRIC)`.
+  `deny ipv6-icmp ... icmp6types 130,131,132,143 out via table(ix_vlans)`.
   O ipfw casa o MLD mesmo através do cabeçalho Hop-by-Hop, e o NS do DAD/ND continua passando
   (testado em laboratório: ping6 ao route server segue funcionando).
 - **A ordem importa:** se houver regras liberando todo `ipv6-icmp` de/para `ff02::/16` e
